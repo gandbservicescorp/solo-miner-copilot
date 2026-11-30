@@ -113,7 +113,7 @@ Solo Miner Copilot is installed from the terminal. It is **not** in the Umbrel A
 
 ```bash
 cd ~/umbrel/home
-git clone https://github.com/gerrylove0820/solo-miner-copilot.git
+git clone https://github.com/gandbservicescorp/solo-miner-copilot.git
 cd solo-miner-copilot
 cp config.example.yaml config.yaml
 cp .env.example .env
@@ -156,7 +156,7 @@ sudo docker logs -f solo-miner-copilot
 The steps are the same as on Umbrel, in any folder you like:
 
 ```bash
-git clone https://github.com/gerrylove0820/solo-miner-copilot.git
+git clone https://github.com/gandbservicescorp/solo-miner-copilot.git
 cd solo-miner-copilot
 cp config.example.yaml config.yaml
 cp .env.example .env
@@ -392,19 +392,19 @@ cd ~/umbrel/home/solo-miner-copilot
 ```
 
 ```bash
-curl -fsSL -o app/__init__.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/__init__.py
+curl -fsSL -o app/__init__.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/__init__.py
 ```
 
 ```bash
-curl -fsSL -o app/main.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/main.py
+curl -fsSL -o app/main.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/main.py
 ```
 
 ```bash
-curl -fsSL -o app/engine.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/engine.py
+curl -fsSL -o app/engine.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/engine.py
 ```
 
 ```bash
-curl -fsSL -o app/ntfy.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/ntfy.py
+curl -fsSL -o app/ntfy.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/ntfy.py
 ```
 
 If you use git instead, update the code with:
@@ -484,19 +484,19 @@ cd ~/umbrel/home/solo-miner-copilot
 ```
 
 ```bash
-curl -fsSL -o app/__init__.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/__init__.py
+curl -fsSL -o app/__init__.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/__init__.py
 ```
 
 ```bash
-curl -fsSL -o app/main.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/main.py
+curl -fsSL -o app/main.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/main.py
 ```
 
 ```bash
-curl -fsSL -o app/blockwatch.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/blockwatch.py
+curl -fsSL -o app/blockwatch.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/blockwatch.py
 ```
 
 ```bash
-curl -fsSL -o app/ntfy.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/ntfy.py
+curl -fsSL -o app/ntfy.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/ntfy.py
 ```
 
 If you use git:
@@ -588,15 +588,15 @@ cd ~/umbrel/home/solo-miner-copilot
 ```
 
 ```bash
-curl -fsSL -o app/__init__.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/__init__.py
+curl -fsSL -o app/__init__.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/__init__.py
 ```
 
 ```bash
-curl -fsSL -o app/engine.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/engine.py
+curl -fsSL -o app/engine.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/engine.py
 ```
 
 ```bash
-curl -fsSL -o app/ntfy.py https://raw.githubusercontent.com/gerrylove0820/solo-miner-copilot/main/app/ntfy.py
+curl -fsSL -o app/ntfy.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/ntfy.py
 ```
 
 ```bash

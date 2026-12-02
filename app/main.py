@@ -175,6 +175,10 @@ def main(argv=None):
              len(cfg["miners"]), cfg["poll_interval_seconds"], cfg["daily_summary_time"], cfg["timezone"])
     log.info("Pool watch (Braiins Solo, phone-only friends): %s",
              "ON" if cfg["pool_watch"].get("enabled") else "off (add pool_watch: enabled: true to config.yaml)")
+    if not cfg["pool_watch"].get("enabled"):
+        log.warning(
+            "pool_watch is disabled: other users' commands will be ignored. "
+            "Set pool_watch.enabled: true in config.yaml and restart.")
     log.info("Farm proxy check: %s", "ON" if cfg["farm_proxy"].get("enabled") else "off")
     app = App(cfg, args.data_dir, dry)
 

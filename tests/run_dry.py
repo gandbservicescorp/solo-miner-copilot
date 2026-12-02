@@ -22,5 +22,5 @@ threading.Timer(secs, app.stop.set).start()
 app.run()
 app.bot.handle_update({"update_id": 2, "message": {"chat": {"id": 4242}, "text": "/status"}})
 app.bot.handle_update({"update_id": 3, "message": {"chat": {"id": 4242}, "text": "/summary"}})
-app.bot.handle_update({"update_id": 4, "message": {"chat": {"id": 999}, "text": "/status"}})  # ignored
+app.bot.handle_update({"update_id": 4, "message": {"chat": {"id": 999}, "text": "/status"}})  # private notice; command not run
 print(f"\nDRY RUN DONE: {len(app.bot.sent)} messages 'sent'; data dir {data}")

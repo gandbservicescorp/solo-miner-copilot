@@ -551,11 +551,15 @@ class PoolWatchTests(unittest.TestCase):
         replies = [self.say("300", "/help") for _ in range(20)]
         self.assertEqual(sum(1 for r in replies if r), 12)
 
-    def test_disabled_keeps_old_behaviour(self):
+    def test_disabled_replies_that_bot_is_private(self):
+        from app.telegram_bot import PRIVATE_NOTICE
         b = TelegramBot(None, self.tmp, fixed_chat_id="1", dry_run=True)
         b.handle_update({"update_id": 1, "message": {"chat": {"id": 200}, "text": "/start"}})
+        b.handle_update({"update_id": 1, "message": {"chat": {"id": 200}, "text": "/mystatus"}})
+        # A bare address is not a command while pool watch is off, so it stays quiet.
         b.handle_update({"update_id": 1, "message": {"chat": {"id": 200}, "text": ADDR}})
-        self.assertEqual(b.sent, [])
+        self.assertEqual(b.sent, [("200", PRIVATE_NOTICE)])
+        self.assertNotIn(ADDR, b.sent[0][1])
 
 
 if __name__ == "__main__":

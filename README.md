@@ -65,8 +65,10 @@ These are optional:
   - The token is never logged.
   - The code never logs the request URL, because that URL contains the token.
 - **Your miner IPs stay local.** `config.yaml` is also gitignored.
-- **Only you can use the bot.**
-  - Only the configured owner chat can run commands. Messages from other chats are ignored.
+- **Only the owner runs fleet commands.**
+  - `/status` and `/summary` work only in the configured owner chat, whether pool watch is on or off.
+  - Pool watch is off by default. Commands from other chats are not run. Each of those chats gets one short reply a day that the bot is private.
+  - With pool watch on, a guest sends `/watch <payout address>` or a bare address, then `/mystatus`. They never see your miners or your LAN.
   - The bot does **not** auto-claim an owner, so the first stranger to message your bot cannot take it over.
 - **Other outbound connections:**
   - **mempool.space**, for network difficulty. To avoid it, set `network.enabled: false` or point `mempool_base_url` at your own node.
@@ -255,7 +257,7 @@ miners:
 | `retention_days` | `8` | How much history is kept in SQLite |
 | `miners[].shares_stall_minutes` | — | Optional. Stall window for this miner only, in minutes. Overrides the learned window. |
 | `miners[]` | — | `name`, `type`, `host`, optional `port`, `temp_max_c`, `vr_temp_max_c`, `shares_stall_minutes`, `enabled: false`, `ps_power_index` (avalon), `fallback_http_port` |
-| `pool_watch.*` | off | See [Pool watch](#pool-watch-braiins-solo) |
+| `pool_watch.*` | off | Off by default. Guests use `/watch <payout address>` or a bare address, then `/mystatus`. `/status` and `/summary` stay owner-only. See [Pool watch](#pool-watch-braiins-solo) |
 | `farm_proxy.*` | off | `enabled`, `urls`, `expected_connections`, `watch_workers`, … |
 
 Everything else is explained in the comments in `config.example.yaml`.
@@ -269,18 +271,18 @@ Everything else is explained in the comments in `config.example.yaml`.
 
 ## Telegram commands
 
-These commands only work from the configured owner chat. Messages from any other chat are ignored.
+`/status` and `/summary` work only from the configured owner chat. They stay owner-only even when pool watch is on.
 
 | Command | What it does |
 |---|---|
 | `/start` | Welcome message. If no owner is set yet, it replies with your chat ID instead. |
-| `/status` | Snapshot of your fleet right now |
-| `/summary` | Summary of the last 24 hours (same as the daily report) |
-| `/proxy` | Farm proxy status. Only available when `farm_proxy` is enabled. |
-| `/testpush` | Send one test alert to your phone. Works only after `NTFY_TOPIC` is set. |
+| `/status` | Snapshot of your fleet right now. Owner only. |
+| `/summary` | Summary of the last 24 hours (same as the daily report). Owner only. |
+| `/proxy` | Farm proxy status. Only available when `farm_proxy` is enabled. Owner only. |
+| `/testpush` | Send one test alert to your phone. Works only after `NTFY_TOPIC` is set. Owner only. |
 | `/help` | List of commands |
 
-If pool watch is enabled, the owner also has `/users`, `/watch`, `/unwatch` and `/mystatus`.
+Pool watch is off by default. While it is off, a command from another chat is not run. That chat gets one short reply a day saying the bot is private. When pool watch is on, a guest sends `/watch <payout address>` or pastes the bare address, then `/mystatus`. The owner also has `/users`, `/watch`, `/unwatch` and `/mystatus`. See [Pool watch](#pool-watch-braiins-solo).
 
 ---
 
@@ -537,18 +539,20 @@ There is no test command that pretends a block was found.
 
 ### Pool watch (Braiins Solo)
 
-Pool watch is **off by default** (`pool_watch.enabled`). Leave it off unless you specifically want it.
+Pool watch is **off by default** (`pool_watch.enabled: false`). Leave it off unless you specifically want it.
 
-**What it does:** any Telegram user who finds your bot can send `/watch <their BTC address>` to get alerts about their own Braiins Solo (solo.braiins.com) workers:
+While it is off, only the owner chat can run commands. `/status` and `/summary` are always owner-only. A command from any other chat is not run. That chat gets one short reply, at most once every 24 hours, saying the bot is private and that they should ask you to enable pool watch. The reply does not include your chat id, your miners, or anything on your LAN. At startup the log has one warning: other users' commands will be ignored. To turn pool watch on, set `pool_watch.enabled: true` in `config.yaml` and restart (`sudo docker compose restart`).
+
+**What it does:** a guest who finds your bot can watch their own Braiins Solo (solo.braiins.com) workers. They send `/watch <payout address>` or paste the bare payout address, then `/mystatus`. They get alerts about:
 
 - worker offline
 - hashrate drop
 - new best difficulty
 - daily summary
 
-They can also use `/mystatus`, `/unwatch` and `/stop`.
+They can also use `/unwatch` and `/stop`.
 
-**What they can't see:** your miners, your config or your LAN.
+**What they can't see:** your miners, your config, or your LAN. `/status` and `/summary` stay owner-only.
 
 **What it costs you:** your node makes requests to solo.braiins.com on their behalf.
 
@@ -627,6 +631,7 @@ sudo docker logs --tail 50 solo-miner-copilot
 |---|---|
 | `Telegram check failed ... Unauthorized` | The bot token is wrong. Fix `TELEGRAM_BOT_TOKEN` in `.env`, then run `sudo docker compose up -d`. |
 | Bot never answers | 1. Check the token. 2. Make sure only **one** copy of the bot is running: two instances polling with the same token conflict (HTTP 409). 3. Make sure `TELEGRAM_CHAT_ID` matches your chat. |
+| Another chat is told the bot is private, or their commands do nothing | Pool watch is off by default, so their commands are not run. Startup logs one warning about this. Set `pool_watch.enabled: true` in `config.yaml` and restart. `/status` and `/summary` stay owner-only. Guests then use `/watch <payout address>` or a bare address, then `/mystatus`. |
 | `No owner configured` | Follow [Get your chat ID](#4-get-your-chat-id). |
 | A miner is always OFFLINE | 1. Check that the IP is right and the miner is on the same LAN. 2. Give your miners DHCP reservations so their IPs don't change. 3. For AxeOS devices, test with `curl http://192.168.1.50/api/system/info`. |
 | Braiins/Avalon shows "up, no stats" | The miner's web page answers, but its port 4028 API is closed or disabled. |

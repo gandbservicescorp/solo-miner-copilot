@@ -1,7 +1,8 @@
 """Minimal Telegram Bot API client (stdlib only) with an explicit owner chat.
 
 Owner is configured via TELEGRAM_CHAT_ID or telegram.owner_chat_id. Commands from
-other chats are ignored unless pool-watch guest mode is enabled; guests never see
+other chats are not run unless pool-watch guest mode is enabled. While pool watch
+is off, each other chat gets one short private-bot reply per day and no owner or
 LAN data. In dry-run mode outgoing messages are printed without network calls.
 """
 from __future__ import annotations
@@ -18,6 +19,9 @@ from typing import Callable
 log = logging.getLogger("telegram")
 
 MAX_LEN = 4000  # Telegram limit is 4096 chars
+# Shown when pool watch is off. No owner id, no miner, no LAN address.
+PRIVATE_NOTICE = "This bot is private right now. Ask its owner to enable pool watch."
+PRIVATE_NOTICE_SECONDS = 24 * 60 * 60
 
 
 def split_message(text: str, limit: int = MAX_LEN) -> list[str]:
@@ -56,6 +60,7 @@ class TelegramBot:
         self.extra_help = ""       # extra owner help lines (e.g. /proxy)
         self.guest = None          # optional PoolWatch: commands for non-owner chats
         self.blocked: set[str] = set()  # chats that blocked the bot / don't exist (HTTP 403/400)
+        self._private_notice_at: dict[str, float] = {}  # chat_id -> last private-bot reply
 
     # ---------------------------------------------------------- owner
     @property
@@ -158,7 +163,7 @@ class TelegramBot:
                 if self.guest is not None:
                     self.send_to(chat_id, self.guest.welcome())
                     return
-                log.info("Ignoring /start from non-owner chat %s", chat_id)
+                self._reply_private(chat_id, cmd)
                 return
             self.send_to(chat_id, "👋 Solo Miner Copilot is watching your miners.\n"
                                   "This chat is the owner and will receive alerts.\n\n" + self._owner_help())
@@ -168,7 +173,7 @@ class TelegramBot:
                 self._run(chat_id, cmd, lambda: self.guest.command(chat_id, cmd, args, is_owner=False),
                           guest=True)
                 return
-            log.info("Ignoring %s from non-owner chat %s", cmd, chat_id)
+            self._reply_private(chat_id, cmd)
             return
         if cmd == "/help":
             self.send_to(chat_id, self._owner_help())
@@ -182,6 +187,16 @@ class TelegramBot:
             self.send_to(chat_id, "Unknown command.\n\n" + self._owner_help())
             return
         self._run(chat_id, cmd, handler)
+
+    def _reply_private(self, chat_id: str, cmd: str) -> None:
+        """Pool watch is off. Do not run the command. Explain that once per chat per day."""
+        log.info("Ignoring %s from non-owner chat %s", cmd, chat_id)
+        now = time.time()
+        last = self._private_notice_at.get(chat_id)
+        if last is not None and now - last < PRIVATE_NOTICE_SECONDS:
+            return
+        self._private_notice_at[chat_id] = now
+        self.send_to(chat_id, PRIVATE_NOTICE)
 
     def _owner_help(self) -> str:
         return HELP.replace("\n/help - this message", self.extra_help + "\n/help - this message") + \

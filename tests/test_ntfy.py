@@ -355,7 +355,9 @@ class CommandTests(unittest.TestCase):
         opener = Opener()
         app.ntfy._opener = opener
         self.say(app, 999, "/testpush")
-        self.assertEqual(app.bot.sent, [])
+        self.assertEqual(len(app.bot.sent), 1)
+        self.assertNotIn("Phone push", app.bot.sent[0][1])
+        self.assertIn("private", app.bot.sent[0][1])
         self.say(app, 4242, "/testpush")
         self.assertIn("Phone push is off", app.bot.sent[-1][1])
         self.assertEqual(opener.calls, [])

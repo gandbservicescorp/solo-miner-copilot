@@ -69,10 +69,15 @@ miners:
   - {name: Avalon-Nano3S, type: avalon,   host: 192.168.1.53, port: 4028, temp_max_c: 95}
 
 # --- pool watch: optional phone-only alerts for friends mining on Braiins Solo ---------
-# WARNING: when enabled, ANY Telegram user who finds your bot can send
-# "/watch <their BTC address>" and get alerts for THEIR OWN Braiins Solo workers.
-# They never see your miners, your config or your LAN. Your node makes the
-# requests to solo.braiins.com for them. Leave this off unless you want that.
+# Off by default (enabled: false). While it is off, commands from anyone except
+# the owner are not run. Each of those chats gets one short reply a day saying
+# the bot is private. Startup logs a warning. /status and /summary are always
+# owner-only, even after you turn this on.
+# To enable: set enabled: true below and restart the container.
+# A guest then sends /watch <payout address> or pastes that bare address, then
+# /mystatus, and gets alerts for their own Braiins Solo workers. They never see
+# your miners, your config, or your LAN. Your node requests solo.braiins.com
+# for them. Leave this off unless you want that.
 pool_watch:
   enabled: false
   poll_seconds: 300                # check every watched address every 5 min

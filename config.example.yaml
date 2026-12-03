@@ -102,6 +102,7 @@ farm_proxy:
   urls: []                         # e.g. [http://127.0.0.1:9090] or [http://farm-proxy:8080/metrics]
   poll_seconds: 60
   expected_connections: 0          # how many miners connect to the proxy; 0 = don't check
+                                   # (known-offline LAN miners are not treated as a proxy outage)
   connection_confirm_polls: 2      # fewer than expected on 2 checks in a row -> alert
   watch_workers: []                # pool-only miners (no local API), e.g. [heater1]
   unreachable_alert_minutes: 10    # proxy metrics unreachable this long -> alert

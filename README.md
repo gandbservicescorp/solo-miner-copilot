@@ -564,7 +564,7 @@ They can also use `/unwatch` and `/stop`.
 
 If you run Braiins Farm Proxy, enable `farm_proxy` in `config.yaml`. The bot reads the proxy's Prometheus metrics and alerts you when:
 
-- there are fewer miner connections than `expected_connections` (set it to `0` to skip this check)
+- there are fewer miner connections than `expected_connections` (set it to `0` to skip this check). A shortfall already explained by miners that are offline on the LAN is not treated as a proxy outage. A reading of 0 connections is ignored while the proxy is still accepting shares.
 - the metrics have been unreachable for more than 10 minutes
 - upstream hashrate has been below 50% of downstream for 10 minutes
 - invalid shares are above 5%

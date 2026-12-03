@@ -154,9 +154,9 @@ class PromSource:
         res = data.get("result") or []
         if data.get("resultType") == "scalar":
             return num(res[1]) if res else None
-        if not res:
-            return None
-        return sum(v for v in (num(r["value"][1]) for r in res) if v is not None)
+        vals = [v for v in (num(r["value"][1]) for r in res) if v is not None]
+        # Empty or all-NaN must be "no data", not Python's sum([]) == 0.
+        return sum(vals) if vals else None
 
     def query_by(self, expr: str, label: str) -> dict:
         data = self._get("/api/v1/query", {"query": expr})
@@ -277,8 +277,11 @@ class MetricsSource:
         s = ProxySnapshot(ok=True, ts=now, source=self.url, mode=self.mode)
         conn = [(l, v) for n, l, v in series if _name_match(M_CONN_DN, n)]
         if conn:
-            s.dn_conn = sum(v for l, v in conn if l.get("goal") != DEVFEE_GOAL)
-            s.dn_conn_devfee = sum(v for l, v in conn if l.get("goal") == DEVFEE_GOAL)
+            std = [v for l, v in conn if l.get("goal") != DEVFEE_GOAL]
+            dev = [v for l, v in conn if l.get("goal") == DEVFEE_GOAL]
+            # Only-devfee scrape: missing standard series is unknown, not 0 miners.
+            s.dn_conn = sum(std) if std else None
+            s.dn_conn_devfee = sum(dev) if dev else None
         up = [(l, v) for n, l, v in series if _name_match(M_CONN_UP, n)]
         if up:
             s.up_conn = sum(v for l, v in up if l.get("goal") != DEVFEE_GOAL)
@@ -452,21 +455,45 @@ class FarmProxy:
         exp = int(fp["expected_connections"])
         if s.dn_conn is not None and exp > 0:
             n = int(round(s.dn_conn))
-            self.min_conn_24h = [(t, v) for t, v in self.min_conn_24h if t >= now - 86400] + [(now, n)]
-            if n < exp:
-                st["conn_low"] = int(st.get("conn_low", 0)) + 1
-                st.setdefault("conn_since", now)
-                st["conn_since"] = st["conn_since"] or now
-                worse = st.get("conn_alerted") and n < int(st.get("conn_alerted_n", exp)) and \
-                    now - float(st.get("conn_last", 0)) >= 600
-                if st["conn_low"] >= int(fp["connection_confirm_polls"]) and (not st.get("conn_alerted") or worse):
-                    self._send(now, "fp_conn_low", self._conn_text(n, exp))
-                    st.update(conn_alerted=True, conn_alerted_n=n, conn_last=now)
+            # A 0-connection reading is not credible if the proxy is still taking shares.
+            if n <= 0 and s.dn_hr and s.dn_hr > 0:
+                log.warning("farm proxy: ignoring %s connections because downstream hashrate is still %s",
+                            n, fmt_hr(s.dn_hr))
             else:
-                if st.get("conn_alerted"):
-                    self._send(now, "fp_conn_ok", f"✅ FARM PROXY: all miners connected again ({n}/{exp}, "
-                                                  f"was short for {fmt_dur(now - float(st.get('conn_since') or now))}).")
-                st.update(conn_low=0, conn_alerted=False, conn_since=None)
+                lan = [r for r in self.lan_snapshot() if getattr(r, "kind", "") != "stratum"]
+                off = sum(1 for r in lan if not r.ok)
+                # Known-offline LAN miners already explain a small shortfall (e.g. a miner
+                # that is unplugged should not leave the checker permanently "alerted low").
+                accounted = n + off
+                self.min_conn_24h = [(t, v) for t, v in self.min_conn_24h if t >= now - 86400] + [(now, n)]
+                confirm = int(fp["connection_confirm_polls"])
+                if accounted < exp:
+                    st["conn_low"] = int(st.get("conn_low", 0)) + 1
+                    st.setdefault("conn_since", now)
+                    st["conn_since"] = st["conn_since"] or now
+                    if st.get("conn_alerted") and n < int(st.get("conn_alerted_n", exp)):
+                        if st.get("conn_worse_n") == n:
+                            st["conn_worse_low"] = int(st.get("conn_worse_low", 0)) + 1
+                        else:
+                            st["conn_worse_n"] = n
+                            st["conn_worse_low"] = 1
+                    else:
+                        st["conn_worse_low"] = 0
+                        st["conn_worse_n"] = None
+                    # Re-alerts for a deeper drop also need consecutive low readings.
+                    worse = st.get("conn_alerted") and int(st.get("conn_worse_low") or 0) >= confirm and \
+                        now - float(st.get("conn_last", 0)) >= 600
+                    if st["conn_low"] >= confirm and (not st.get("conn_alerted") or worse):
+                        self._send(now, "fp_conn_low", self._conn_text(n, exp))
+                        st.update(conn_alerted=True, conn_alerted_n=n, conn_last=now)
+                else:
+                    if st.get("conn_alerted"):
+                        extra = f", {off} known offline on the LAN" if off else ""
+                        self._send(now, "fp_conn_ok",
+                                   f"✅ FARM PROXY: all miners connected again ({n}/{exp}{extra}, "
+                                   f"was short for {fmt_dur(now - float(st.get('conn_since') or now))}).")
+                    st.update(conn_low=0, conn_alerted=False, conn_since=None,
+                              conn_worse_low=0, conn_worse_n=None)
         # ---------------- watched (pool-only) workers
         for w in fp.get("watch_workers") or []:
             ws = st.setdefault("workers", {}).setdefault(w, {})

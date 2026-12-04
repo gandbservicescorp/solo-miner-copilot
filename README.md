@@ -46,7 +46,8 @@ Your miners, IP addresses and stats stay on your own hardware. You create your o
 | `axeos` | Bitaxe | AxeOS HTTP API, `GET /api/system/info` (port 80) |
 | `nerdqaxe` | NerdQAxe / NerdAxe | AxeOS-style HTTP API |
 | `braiins` | Braiins OS / BMM devices | CGMiner-compatible TCP API, port 4028 (`summary`, `temps`, `fans`, `tunerstatus`) |
-| `avalon` | Canaan Avalon Nano 3S / Avalon Q | CGMiner API, port 4028 (`estats` / `stats`) |
+| `avalon` | Canaan Avalon Nano 3S / Avalon Q | Stock firmware: CGMiner API, port 4028 (`estats` / `stats`). If that port is closed, also tries Mujina's read-only HTTP API on the web UI port (default 80). |
+| `mujina` | Avalon Nano 3S running [Mujina](https://github.com/IxTechCrypto/mujina) | HTTP `GET /api/v0/miner` and, when present, `GET /nano3s-detail`. Same web port as the dashboard (default 80). Never changes miner settings. |
 | `cgminer` | Generic CGMiner-API devices | CGMiner API |
 
 These are optional:
@@ -256,7 +257,7 @@ miners:
 | `pool.enabled` / `host` / `port` | — | Optional local stratum port check |
 | `retention_days` | `8` | How much history is kept in SQLite |
 | `miners[].shares_stall_minutes` | — | Optional. Stall window for this miner only, in minutes. Overrides the learned window. |
-| `miners[]` | — | `name`, `type`, `host`, optional `port`, `temp_max_c`, `vr_temp_max_c`, `shares_stall_minutes`, `enabled: false`, `ps_power_index` (avalon), `fallback_http_port` |
+| `miners[]` | — | `name`, `type`, `host`, optional `port`, `temp_max_c`, `vr_temp_max_c`, `shares_stall_minutes`, `enabled: false`, `ps_power_index` (avalon), `fallback_http_port` (cgminer / avalon / mujina web UI, default 80) |
 | `pool_watch.*` | off | Off by default. Guests use `/watch <payout address>` or a bare address, then `/mystatus`. `/status` and `/summary` stay owner-only. See [Pool watch](#pool-watch-braiins-solo) |
 | `farm_proxy.*` | off | `enabled`, `urls`, `expected_connections`, `watch_workers`, … |
 

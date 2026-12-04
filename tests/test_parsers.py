@@ -2,8 +2,8 @@ import json
 import os
 import unittest
 
-from app.collectors import (Reading, parse_avalon, parse_axeos, parse_braiins, parse_cgminer_json,
-                            parse_diff, parse_mm_string)
+from app.collectors import (Reading, looks_like_mujina_miner, parse_avalon, parse_axeos, parse_braiins,
+                            parse_cgminer_json, parse_diff, parse_mm_string, parse_mujina)
 from app.format import fmt_asic_temp
 
 S = os.path.join(os.path.dirname(__file__), "samples")
@@ -242,6 +242,71 @@ class ParserTests(unittest.TestCase):
         self.assertTrue(r.ok)
         self.assertIsNone(r.temp_c)
         self.assertIsNone(r.power_w)
+
+    def test_mujina_miner_only(self):
+        miner = load("mujina_miner.json")
+        self.assertTrue(looks_like_mujina_miner(miner))
+        r = parse_mujina(miner, None, Reading("a", "avalon", "x"))
+        self.assertTrue(r.ok)
+        self.assertTrue(r.stats_available)
+        # Thread sum (3.74 TH/s), not the inflated top-level miner.hashrate.
+        self.assertAlmostEqual(r.hashrate_ghs, 3740.0)
+        self.assertAlmostEqual(r.hashrate_now_ghs, 3740.0)
+        self.assertEqual(r.temp_c, 52.0)
+        self.assertEqual(r.ambient_c, 40.3)
+        self.assertEqual(r.fan_rpm, 2430)
+        self.assertIsNone(r.power_w)          # 0 W is "sensor not reporting"
+        self.assertEqual(r.uptime_s, 720)
+        self.assertEqual(r.model, "Avalon Nano 3S")
+        self.assertEqual(r.extra["firmware"], "mujina")
+        self.assertEqual(r.extra["shares_submitted"], 20)
+        self.assertIsNone(r.accepted)         # accepted/rejected live on /nano3s-detail
+        self.assertIsNone(r.expected_ghs)
+
+    def test_mujina_with_nano3s_detail(self):
+        r = parse_mujina(load("mujina_miner.json"), load("mujina_nano3s_detail.json"),
+                         Reading("a", "avalon", "x"))
+        self.assertAlmostEqual(r.hashrate_ghs, 3740)     # ghsspd
+        self.assertEqual(r.expected_ghs, 3670)           # ghsmm nameplate
+        self.assertEqual(r.asic_temps, [])               # 12-chip list omitted from /status
+        self.assertEqual(r.temp_c, 58.4)                 # hottest chip
+        self.assertEqual(r.ambient_c, 40.3)
+        self.assertEqual(r.accepted, 20)
+        self.assertEqual(r.rejected, 0)
+        self.assertEqual(r.best_diff, 65536)
+        self.assertIsNone(r.power_w)                     # ina_power_w is 0
+        self.assertAlmostEqual(r.extra["fail_rate_pct"], 1.44)
+        self.assertIsNone(r.note)
+
+    def test_mujina_zero_hashrate_is_kept(self):
+        r = parse_mujina({"uptime_secs": 10, "hashrate": 0, "boards": [
+            {"name": "nano3s", "threads": [{"name": "chain0", "hashrate": 0, "is_active": True}],
+             "temperatures": [], "fans": [], "powers": []}
+        ]}, {"ghsspd": 0, "ghsmm": 3670}, Reading("a", "mujina", "x"))
+        self.assertEqual(r.hashrate_ghs, 0.0)
+        self.assertEqual(r.hashrate_now_ghs, 0.0)
+        self.assertEqual(r.expected_ghs, 3670)
+
+    def test_mujina_paused_and_power(self):
+        miner = {"uptime_secs": 5, "paused": True, "boards": [{
+            "name": "nano3s", "model": "Avalon Nano 3S",
+            "threads": [{"hashrate": 1_000_000_000, "is_active": False}],
+            "temperatures": [{"name": "asic", "temperature_c": 40}],
+            "fans": [{"rpm": 1000}],
+            "powers": [{"name": "core", "power_w": 65.5}],
+        }]}
+        r = parse_mujina(miner, {"ina_power_w": 70.2, "paused": True, "shares_accepted": 1,
+                                 "shares_rejected": 0, "best_share_diff": 0},
+                         Reading("a", "mujina", "x"))
+        self.assertEqual(r.note, "paused")
+        self.assertAlmostEqual(r.power_w, 70.2)   # INA reading wins when present
+        self.assertIsNone(r.best_diff)            # 0 is not a real best share
+        self.assertEqual(r.accepted, 1)
+
+    def test_looks_like_mujina_rejects_other_json(self):
+        self.assertFalse(looks_like_mujina_miner({}))
+        self.assertFalse(looks_like_mujina_miner({"uptime_secs": 1}))
+        self.assertFalse(looks_like_mujina_miner(load("axeos_info.json")))
 
 
 if __name__ == "__main__":

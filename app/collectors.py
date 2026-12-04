@@ -6,7 +6,10 @@ Supported types (config.yaml `type:`):
   braiins   - Braiins OS / BOSminer CGMiner-compatible TCP API on port 4028
               (summary + temps + fans + tunerstatus), best effort
   avalon    - Canaan Avalon (Nano 3S, Q, ...) CGMiner TCP API on port 4028
-              (summary + estats "MM ID" string parsing)
+              (summary + estats "MM ID" string parsing). If that API is down,
+              tries Mujina's HTTP API on the web UI port (see mujina below).
+  mujina    - Avalon Nano 3S running Mujina firmware (IxTech). HTTP GET
+              /api/v0/miner and, when present, /nano3s-detail. Never writes.
   cgminer   - any generic CGMiner-compatible miner (summary only)
   stratum   - just checks that a TCP port (e.g. the local pool) accepts connections
 
@@ -478,6 +481,172 @@ def parse_avalon(summary: dict | None, estats: dict | None, r: Reading,
     return r
 
 
+# ----------------------------------------------------------------- Mujina (IxTech)
+# Read-only HTTP API used by the Mujina web UI on an Avalon Nano 3S.
+# Official snapshot: GET /api/v0/miner (hashrate in H/s, uptime_secs, boards).
+# Nano 3S extras: GET /nano3s-detail (nameplate GH/s, share counts, per-chip temps).
+# Dashboard GET /data is a reshape of the same telemetry; we do not depend on it.
+
+
+def looks_like_mujina_miner(d) -> bool:
+    """True if `d` is a Mujina GET /api/v0/miner payload."""
+    return isinstance(d, dict) and "uptime_secs" in d and isinstance(d.get("boards"), list)
+
+
+def _http_url(host: str, port: int, path: str) -> str:
+    path = path if path.startswith("/") else f"/{path}"
+    return f"http://{host}{path}" if int(port) == 80 else f"http://{host}:{int(port)}{path}"
+
+
+def _web_port(m: dict) -> int:
+    return int(m.get("fallback_http_port", 80))
+
+
+def _mujina_board_hashrate_ghs(board: dict) -> float | None:
+    """Sum of per-thread hashrates, converted from H/s to GH/s.
+
+    Mujina's top-level miner.hashrate can read high just after boot; the
+    dashboard uses this thread sum instead.
+    """
+    total = 0.0
+    found = False
+    for t in board.get("threads") or []:
+        if not isinstance(t, dict):
+            continue
+        h = num(t.get("hashrate"))
+        if h is None:
+            continue
+        found = True
+        total += h
+    return (total / 1e9) if found else None
+
+
+def _mujina_board_temps(board: dict) -> tuple[float | None, float | None]:
+    """Return (asic_c, outlet_c) from BoardTelemetry temperatures."""
+    asic = outlet = None
+    for t in board.get("temperatures") or []:
+        if not isinstance(t, dict):
+            continue
+        name = str(t.get("name") or "").lower()
+        val = pos(first(t, "temperature_c", "temperature"))
+        if val is None:
+            continue
+        if name == "outlet":
+            outlet = val if outlet is None else max(outlet, val)
+        elif name == "asic" or name.startswith("asic"):
+            asic = val if asic is None else max(asic, val)
+    return asic, outlet
+
+
+def _mujina_fan_rpm(board: dict) -> float | None:
+    rpms = [num(f.get("rpm")) for f in (board.get("fans") or []) if isinstance(f, dict)]
+    rpms = [x for x in rpms if x is not None]
+    return max(rpms) if rpms else None
+
+
+def _mujina_core_power_w(board: dict) -> float | None:
+    powers = [p for p in (board.get("powers") or []) if isinstance(p, dict)]
+    core = next((p for p in powers if p.get("name") == "core"), None)
+    if core is not None:
+        return pos(core.get("power_w"))
+    for p in powers:
+        w = pos(p.get("power_w"))
+        if w is not None:
+            return w
+    return None
+
+
+def parse_mujina(miner: dict, detail: dict | None, r: Reading) -> Reading:
+    """Fill `r` from Mujina /api/v0/miner and optional /nano3s-detail JSON."""
+    boards = [b for b in (miner.get("boards") or []) if isinstance(b, dict)]
+    board = boards[0] if boards else {}
+
+    rates = [_mujina_board_hashrate_ghs(b) for b in boards]
+    rates = [x for x in rates if x is not None]
+    thread_ghs = sum(rates) if rates else None
+    if thread_ghs is None:
+        top = num(miner.get("hashrate"))
+        thread_ghs = (top / 1e9) if top is not None else None
+
+    asic_c, outlet_c = _mujina_board_temps(board) if board else (None, None)
+    r.temp_c = asic_c
+    r.ambient_c = outlet_c
+    r.fan_rpm = _mujina_fan_rpm(board) if board else None
+    r.power_w = _mujina_core_power_w(board) if board else None
+    model = board.get("model") if board else None
+
+    if isinstance(detail, dict):
+        spd = num(detail.get("ghsspd"))
+        if spd is not None:
+            thread_ghs = spd
+        r.expected_ghs = pos(detail.get("ghsmm"))
+        tmax = pos(detail.get("temp_max")) or pos(detail.get("temp_avg"))
+        if tmax is not None:
+            r.temp_c = tmax
+        chips = [c for c in (detail.get("chips") or []) if isinstance(c, dict)]
+        chip_temps = [t for t in (pos(c.get("temp_c")) for c in chips) if t is not None]
+        if chip_temps:
+            # A Nano 3S has 12 chips; listing all of them in /status is too
+            # long, so keep the hottest as temp_c (same as stock Avalon).
+            r.temp_c = max(chip_temps)
+        ina = pos(detail.get("ina_power_w"))
+        if ina is not None:
+            r.power_w = ina
+        acc = num(detail.get("shares_accepted"))
+        rej = num(detail.get("shares_rejected"))
+        r.accepted = int(acc) if acc is not None else None
+        r.rejected = int(rej) if rej is not None else None
+        bd = parse_diff(detail.get("best_share_diff"))
+        r.best_diff = bd if bd and bd > 0 else None
+        if detail.get("paused") is True:
+            r.note = "paused"
+        dh = num(detail.get("spd_dh"))
+        if dh is not None:
+            r.extra["fail_rate_pct"] = dh
+
+    r.hashrate_ghs = thread_ghs
+    r.hashrate_now_ghs = thread_ghs
+    r.uptime_s = num(miner.get("uptime_secs"))
+    if miner.get("paused") is True and not r.note:
+        r.note = "paused"
+    submitted = num(miner.get("shares_submitted"))
+    if submitted is not None:
+        r.extra["shares_submitted"] = int(submitted)
+    r.model = str(model) if model else "Mujina"
+    r.extra["firmware"] = "mujina"
+    r.ok = True
+    r.stats_available = True
+    return r
+
+
+def _try_collect_mujina(m: dict, timeout: float, r: Reading) -> Reading | None:
+    """GET Mujina APIs. Returns a filled Reading, or None if this is not Mujina."""
+    port = _web_port(m)
+    try:
+        miner = http_get_json(_http_url(m["host"], port, "/api/v0/miner"), timeout)
+    except Exception:  # noqa: BLE001
+        return None
+    if not looks_like_mujina_miner(miner):
+        return None
+    detail = None
+    try:
+        detail = http_get_json(_http_url(m["host"], port, "/nano3s-detail"), timeout)
+        if not isinstance(detail, dict):
+            detail = None
+    except Exception as e:  # noqa: BLE001
+        log.debug("%s: mujina /nano3s-detail unavailable: %s", m.get("name"), e)
+        detail = None
+    return parse_mujina(miner, detail, r)
+
+
+def collect_mujina(m: dict, timeout: float) -> Reading:
+    r = Reading(m["name"], m["type"], m["host"])
+    got = _try_collect_mujina(m, timeout, r)
+    if got is not None:
+        return got
+    return _web_fallback(m, r, timeout, ValueError("Mujina API unavailable"))
+
+
 # ----------------------------------------------------------------- dispatch
 def _web_fallback(m: dict, r: Reading, timeout: float, err: Exception) -> Reading:
     """API unreachable: if the web UI port answers, treat device as up (no stats)."""
@@ -526,6 +695,11 @@ def collect_avalon(m: dict, timeout: float) -> Reading:
             except Exception as e:  # noqa: BLE001
                 err = err or e
     if summary is None and estats is None:
+        # Stock Canaan exposes cgminer on 4028. Mujina does not; its web UI
+        # is up, so try the Mujina HTTP API before reporting "up, no stats".
+        got = _try_collect_mujina(m, timeout, r)
+        if got is not None:
+            return got
         return _web_fallback(m, r, timeout, err or ValueError("no data"))
     return parse_avalon(summary, estats, r, int(m.get("ps_power_index", -1)))
 
@@ -561,6 +735,7 @@ COLLECTORS = {
     "nerdqaxe": collect_axeos,
     "braiins": collect_braiins,
     "avalon": collect_avalon,
+    "mujina": collect_mujina,
     "cgminer": collect_cgminer,
     "stratum": collect_stratum,
 }

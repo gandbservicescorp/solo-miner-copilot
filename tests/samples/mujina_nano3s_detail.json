@@ -1,0 +1,32 @@
+{
+  "ipc_connected": true,
+  "paused": false,
+  "asics_total": 12,
+  "ghsmm": 3670,
+  "ghsspd": 3740,
+  "spd_dh": 1.44,
+  "temp_avg": 47.9,
+  "temp_max": 58.4,
+  "pll_freq_commanded": [210, 230, 250, 270],
+  "voltage_mv_commanded": 3678,
+  "chip_offset_mhz": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  "err_crc": 0,
+  "nonce_read_err": 0,
+  "nonce_bad_len": 0,
+  "nonce_overflow": 0,
+  "regread_err": 0,
+  "chips": [
+    {"chip": 0, "temp_c": 50.1, "volt_mv": 3678, "pll_cnt": [1, 1, 1, 1], "pll_freq": [210, 230, 250, 270], "nonce_timeout": 0, "nonce_heartbeat": 0, "nonce_data": 0, "ghsspd": 311.0, "spd_dh": 1.1},
+    {"chip": 1, "temp_c": 51.2, "volt_mv": 3678, "pll_cnt": [1, 1, 1, 1], "pll_freq": [210, 230, 250, 270], "nonce_timeout": 0, "nonce_heartbeat": 0, "nonce_data": 0, "ghsspd": 312.0, "spd_dh": 1.2},
+    {"chip": 2, "temp_c": 58.4, "volt_mv": 3678, "pll_cnt": [1, 1, 1, 1], "pll_freq": [210, 230, 250, 270], "nonce_timeout": 0, "nonce_heartbeat": 0, "nonce_data": 0, "ghsspd": 310.0, "spd_dh": 1.5}
+  ],
+  "ina_bus_v": 0.0,
+  "ina_current_a": 0.0,
+  "ina_power_w": 0.0,
+  "shares_found": 20,
+  "shares_accepted": 20,
+  "shares_rejected": 0,
+  "difficulty": 1024,
+  "job_id": 1,
+  "best_share_diff": 65536
+}

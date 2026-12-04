@@ -54,13 +54,15 @@ pool:                               # optional: alert if your local stratum port
 
 retention_days: 8                   # how long history is kept in data/copilot.sqlite3
 
-# type: axeos | nerdqaxe | braiins | avalon | cgminer
+# type: axeos | nerdqaxe | braiins | avalon | mujina | cgminer
 #   axeos    = Bitaxe (AxeOS web API, port 80)
 #   nerdqaxe = NerdQAxe / NerdAxe (AxeOS-style API)
 #   braiins  = Braiins OS / BMM (cgminer-style API, port 4028)
-#   avalon   = Canaan Avalon Nano / Q (cgminer API, port 4028)
+#   avalon   = Canaan Avalon Nano / Q (cgminer API, port 4028).
+#              If port 4028 is closed, also tries Mujina HTTP on the web UI port.
+#   mujina   = Avalon Nano 3S on Mujina firmware (HTTP /api/v0/miner, web port 80)
 # Optional per-miner keys: port, temp_max_c, vr_temp_max_c, shares_stall_minutes,
-#   enabled: false, ps_power_index (avalon), fallback_http_port (cgminer types, default 80)
+#   enabled: false, ps_power_index (avalon), fallback_http_port (cgminer types / mujina, default 80)
 # Tip: give your miners fixed IPs (DHCP reservations) in your router.
 miners:
   - {name: Bitaxe-1,      type: axeos,    host: 192.168.1.50}

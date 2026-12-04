@@ -155,7 +155,7 @@ def miner_thresholds(cfg: dict, miner: dict) -> dict:
     """Return effective thresholds for one miner (global + per-type + per-miner overrides)."""
     t = dict(cfg["thresholds"])
     typ = miner.get("type")
-    if typ == "avalon":
+    if typ in ("avalon", "mujina"):
         temp_max = t["avalon_temp_max_c"]
     elif typ == "braiins":
         temp_max = t["braiins_temp_max_c"]

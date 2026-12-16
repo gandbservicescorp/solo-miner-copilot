@@ -26,7 +26,10 @@ DEFAULTS = {
         "hashrate_baseline_hours": 6,
         "hashrate_baseline_min_minutes": 60,
         "hashrate_alert_cooldown_minutes": 60,
-        "shares_stall_minutes": 20,
+        "shares_stall_minutes": 20,       # floor. Also the fixed window when set per miner.
+        "shares_stall_factor": 6,         # alert after this many expected share intervals
+        "shares_stall_cap_hours": 12,     # never wait longer than this
+        "shares_stall_fallback_difficulty": 1_000_000,  # when the miner omits pool difficulty
     },
     "network": {
         "enabled": True,

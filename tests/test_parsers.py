@@ -3,6 +3,7 @@ import os
 import unittest
 
 from app.collectors import (Reading, parse_avalon, parse_axeos, parse_braiins, parse_cgminer_json,
+                            parse_cgminer_summary,
                             parse_diff, parse_mm_string)
 from app.format import fmt_asic_temp
 
@@ -178,6 +179,41 @@ class ParserTests(unittest.TestCase):
                                 Reading("n", "nerdqaxe", "x"))
         self.assertIsNone(untouched.expected_ghs)
         self.assertAlmostEqual(untouched.hashrate_ghs, 1600)
+
+    def test_axeos_pool_difficulty_ignores_asic_and_suggested(self):
+        r = parse_axeos({
+            "hashRate": 640,
+            "sharesAccepted": 9,
+            "poolDifficulty": "1M",
+            "asicDifficulty": 512,
+            "stratumSuggestedDifficulty": 1000,
+        }, Reading("b", "axeos", "miner"))
+        self.assertEqual(r.pool_diff, 1_000_000)
+        self.assertEqual(r.accepted, 9)
+        missing = parse_axeos({
+            "hashRate": 640,
+            "sharesAccepted": 9,
+            "asicDifficulty": 512,
+            "stratumSuggestedDifficulty": 1000,
+        }, Reading("b", "axeos", "miner"))
+        self.assertIsNone(missing.pool_diff)
+        zero = parse_axeos({"poolDifficulty": 0, "hashRate": 640}, Reading("b", "axeos", "miner"))
+        self.assertIsNone(zero.pool_diff)
+
+    def test_cgminer_and_avalon_pool_difficulty_fields(self):
+        summary = parse_cgminer_summary(
+            {"SUMMARY": [{"MHS 1m": 1000, "Accepted": 3, "Pool Difficulty": 2048,
+                          "Difficulty Accepted": 99999}]},
+            Reading("b", "braiins", "miner"))
+        self.assertEqual(summary.pool_diff, 2048)
+        self.assertEqual(summary.accepted, 3)
+        no_field = parse_cgminer_summary(
+            {"SUMMARY": [{"MHS 1m": 1000, "Accepted": 3, "Difficulty Accepted": 99999}]},
+            Reading("b", "braiins", "miner"))
+        self.assertIsNone(no_field.pool_diff)
+        estats = {"STATS": [{"MM ID0": "GHSspd[4000] Diff[1.5M] TMax[70]"}]}
+        avalon = parse_avalon(None, estats, Reading("a", "avalon", "miner"))
+        self.assertEqual(avalon.pool_diff, 1_500_000)
 
     def test_fmt_asic_temp(self):
         self.assertEqual(fmt_asic_temp(61.25, [61.25]), "61°C")

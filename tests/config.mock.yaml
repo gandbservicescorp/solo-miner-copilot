@@ -6,6 +6,7 @@ thresholds:
   offline_after_failed_polls: 3
   overheat_cooldown_minutes: 30
   shares_stall_minutes: 0.15        # 9 s
+  shares_stall_fallback_difficulty: 0  # this fixture uses the floor, not a solo-pool difficulty
   hashrate_baseline_min_minutes: 0.2
 pool: {enabled: true, host: 127.0.0.1, port: 14030, name: Mock pool}
 miners:

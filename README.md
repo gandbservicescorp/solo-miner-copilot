@@ -25,7 +25,7 @@ Your miners, IP addresses and stats stay on your own hardware. You create your o
   - Alerts have a 30-minute cooldown. Recovery is reported once the temperature is 5 °C below the limit.
   - Dual-ASIC Bitaxes use the hotter chip (`temp` and `temp2` from AxeOS). `/status` shows both, for example `ASIC 50/60°C`. The daily summary max is that hotter chip. A missing, zero, or null second temperature is ignored, so single-chip miners are unchanged.
 - **Hashrate drop:** alerts when a miner stays below 75% of its own 6-hour median hashrate for 10 minutes.
-- **Stalled shares:** alerts when accepted shares stop increasing while the miner is still hashing. The wait is at least 20 minutes, and at least 6 times the expected time between shares (`pool difficulty × 2^32 / hashrate`). AxeOS reports that difficulty as `poolDifficulty`. When a miner does not report it, the bot assumes difficulty 1,000,000, a typical solo-pool share. The wait never exceeds 12 hours, so a high-hashrate miner that is truly stuck is still reported. The timer starts over when the accepted count goes up, and a drop after a reboot or reconnect starts it over without an alert. The alert stays quiet while the local pool port or the farm proxy is already known to be down. Set `shares_stall_minutes` on a miner to choose a fixed window for that miner. If at least 3 miners, and at least a quarter of the miners being tracked, stall within 15 minutes of each other, you get one fleet alert instead of one message per miner. The message uses the 1-minute hashrate, or the 10-minute rate when the 1-minute rate is missing, and how many shares were rejected.
+- **Stalled shares:** alerts when accepted shares stop increasing while the miner is still hashing. The wait is at least 20 minutes, and at least 6 times the expected time between shares (`pool difficulty × 2^32 / hashrate`). AxeOS reports that difficulty as `poolDifficulty`. Mujina reports it as `difficulty`. When a miner does not report it, the bot assumes difficulty 1,000,000, a typical solo-pool share. The wait never exceeds 12 hours, so a high-hashrate miner that is truly stuck is still reported. The timer starts over when the accepted count goes up, and a drop after a reboot or reconnect starts it over without an alert. The alert stays quiet while the local pool port or the farm proxy is already known to be down. Set `shares_stall_minutes` on a miner to choose a fixed window for that miner. If at least 3 miners, and at least a quarter of the miners being tracked, stall within 15 minutes of each other, you get one fleet alert instead of one message per miner. The message uses the 1-minute hashrate, or the 10-minute rate when the 1-minute rate is missing, and how many shares were rejected.
 - **New best share:** tells you when a miner reports a higher share difficulty than before. That is a share record, not a confirmed block.
 - **Daily summary** at `daily_summary_time` (default 08:00 in your configured timezone). It includes:
   - total fleet hashrate
@@ -46,7 +46,8 @@ Your miners, IP addresses and stats stay on your own hardware. You create your o
 | `axeos` | Bitaxe | AxeOS HTTP API, `GET /api/system/info` (port 80) |
 | `nerdqaxe` | NerdQAxe / NerdAxe | AxeOS-style HTTP API |
 | `braiins` | Braiins OS / BMM devices | CGMiner-compatible TCP API, port 4028 (`summary`, `temps`, `fans`, `tunerstatus`) |
-| `avalon` | Canaan Avalon Nano 3S / Avalon Q | CGMiner API, port 4028 (`estats` / `stats`) |
+| `avalon` | Canaan Avalon Nano 3S / Avalon Q | Stock firmware: CGMiner API, port 4028 (`estats` / `stats`). If that port is closed, also tries Mujina's read-only HTTP API on the web UI port (default 80). |
+| `mujina` | Avalon Nano 3S running [Mujina](https://github.com/IxTechCrypto/mujina) | HTTP `GET /api/v0/miner` and, when present, `GET /nano3s-detail`. Same web port as the dashboard (default 80). Never changes miner settings. |
 | `cgminer` | Generic CGMiner-API devices | CGMiner API |
 
 These are optional:
@@ -259,7 +260,7 @@ miners:
 | `pool.enabled` / `host` / `port` | — | Optional local stratum port check |
 | `retention_days` | `8` | How much history is kept in SQLite |
 | `miners[].shares_stall_minutes` | — | Optional. Fixed stall window for this miner only, in minutes. |
-| `miners[]` | — | `name`, `type`, `host`, optional `port`, `temp_max_c`, `vr_temp_max_c`, `shares_stall_minutes`, `enabled: false`, `ps_power_index` (avalon), `fallback_http_port` |
+| `miners[]` | — | `name`, `type`, `host`, optional `port`, `temp_max_c`, `vr_temp_max_c`, `shares_stall_minutes`, `enabled: false`, `ps_power_index` (avalon), `fallback_http_port` (cgminer / avalon / mujina web UI, default 80) |
 | `pool_watch.*` | off | Off by default. Guests use `/watch <payout address>` or a bare address, then `/mystatus`. `/status` and `/summary` stay owner-only. See [Pool watch](#pool-watch-braiins-solo) |
 | `farm_proxy.*` | off | `enabled`, `urls`, `expected_connections`, `watch_workers`, … |
 

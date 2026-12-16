@@ -42,7 +42,7 @@ thresholds:
                                    # 6 intervals is about a 0.25% chance of a false alarm
   shares_stall_cap_hours: 12       # never wait longer than this, so a real stall is still caught
   shares_stall_fallback_difficulty: 1000000  # used when the miner does not report pool difficulty
-                                   # AxeOS reports it as poolDifficulty. Optional per miner:
+                                   # AxeOS: poolDifficulty. Mujina: difficulty. Optional per miner:
                                    # shares_stall_minutes: 45  (that miner uses a fixed window)
 
 network:                            # network difficulty, for solo-block odds in the summary
@@ -59,13 +59,15 @@ pool:                               # optional: alert if your local stratum port
 
 retention_days: 8                   # how long history is kept in data/copilot.sqlite3
 
-# type: axeos | nerdqaxe | braiins | avalon | cgminer
+# type: axeos | nerdqaxe | braiins | avalon | mujina | cgminer
 #   axeos    = Bitaxe (AxeOS web API, port 80)
 #   nerdqaxe = NerdQAxe / NerdAxe (AxeOS-style API)
 #   braiins  = Braiins OS / BMM (cgminer-style API, port 4028)
-#   avalon   = Canaan Avalon Nano / Q (cgminer API, port 4028)
+#   avalon   = Canaan Avalon Nano / Q (cgminer API, port 4028).
+#              If port 4028 is closed, also tries Mujina HTTP on the web UI port.
+#   mujina   = Avalon Nano 3S on Mujina firmware (HTTP /api/v0/miner, web port 80)
 # Optional per-miner keys: port, temp_max_c, vr_temp_max_c, shares_stall_minutes,
-#   enabled: false, ps_power_index (avalon), fallback_http_port (cgminer types, default 80)
+#   enabled: false, ps_power_index (avalon), fallback_http_port (cgminer types / mujina, default 80)
 # Tip: give your miners fixed IPs (DHCP reservations) in your router.
 miners:
   - {name: Bitaxe-1,      type: axeos,    host: 192.168.1.50}

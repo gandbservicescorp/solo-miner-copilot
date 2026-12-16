@@ -137,6 +137,33 @@ class SourceTests(unittest.TestCase):
                             for q in fake.queries))
         self.assertTrue(any("FP_accepted_shares{direction=\"down\"}[5m]" in q for q in fake.queries))
 
+    def test_query_nan_or_empty_is_none_not_zero(self):
+        def fetch_nan(url, timeout):
+            return 200, json.dumps({
+                "status": "success",
+                "data": {"resultType": "vector",
+                         "result": [{"metric": {}, "value": [T0, "NaN"]}]},
+            }).encode()
+        self.assertIsNone(PromSource("http://prometheus:9090", 2, fetch_nan).query("sum(foo)"))
+
+        def fetch_empty(url, timeout):
+            return 200, json.dumps({
+                "status": "success",
+                "data": {"resultType": "vector", "result": []},
+            }).encode()
+        self.assertIsNone(PromSource("http://prometheus:9090", 2, fetch_empty).query("sum(foo)"))
+
+    def test_metrics_only_devfee_connections_are_unknown(self):
+        body = (
+            'FP_subscription_size_to_target_total{goal="#!!ii-DevFee",target="DevFee"} 1\n'
+            'FP_connections_by_target{goal="Solo",target="Umbrel node"} 1\n'
+        )
+        src = MetricsSource("http://farm-proxy:8080/metrics", 2, lambda u, t: (200, body.encode()))
+        s = src.snapshot(self.cfg["farm_proxy"], T0)
+        self.assertIsNone(s.dn_conn)
+        self.assertEqual(s.dn_conn_devfee, 1.0)
+        self.assertEqual(s.up_conn, 1.0)
+
     def test_metrics_counters_to_hashrate(self):
         with open(os.path.join(HERE, "samples", "farm_proxy_metrics.txt")) as fh:
             tpl = fh.read()
@@ -227,12 +254,39 @@ class FarmTests(unittest.TestCase):
         out = self.step()
         self.assertIn("all miners connected again", out[0])
 
-    def test_connection_drop_names_offline_lan_miner(self):
+    def test_offline_lan_miner_explains_expected_shortfall(self):
+        # 13 of 14 with one LAN miner already offline is not a proxy outage.
         self.lan = [Reading("B1", "axeos", "192.168.1.53", ok=False)]
         self.fake.s["dn_conn"] = 13
+        for _ in range(3):
+            self.assertEqual(self.step(), [])
+
+    def test_unexplained_drop_still_names_offline_lan_miner(self):
+        self.lan = [Reading("B1", "axeos", "192.168.1.53", ok=False)]
+        self.fake.s["dn_conn"] = 2
         self.step()
         out = self.step()
+        self.assertIn("only 2 of 14", out[0])
         self.assertIn("Offline on the LAN: B1", out[0])
+
+    def test_zero_reading_ignored_when_hashrate_healthy(self):
+        self.fake.s["dn_conn"] = 13
+        self.assertEqual(self.step(), [])
+        self.assertIn("only 13 of 14", self.step()[0])
+        self.fake.s["dn_conn"] = 0          # hashrate still 15 TH/s
+        for _ in range(12):                 # well past the 10-minute re-alert window
+            self.assertEqual(self.step(), [])
+        self.fake.s["dn_conn"] = 14
+        out = self.step()
+        self.assertIn("all miners connected again", out[0])
+
+    def test_zero_connections_alerts_when_hashrate_also_gone(self):
+        self.assertEqual(self.step(), [])   # detect, 14 connected
+        self.fake.s["dn_conn"] = 0
+        self.fake.s["dn_hr"] = 0
+        self.assertEqual(self.step(), [])   # 1st low poll
+        out = self.step()
+        self.assertIn("only 0 of 14", out[0])
 
     def test_no_per_worker_data_is_quiet(self):
         for _ in range(5):

@@ -4,13 +4,16 @@ import unittest
 
 from app.collectors import Reading, parse_axeos
 from app.config import load_config
-from app.engine import Monitor
+from app.engine import Monitor, expected_share_interval_s
 from app.store import Store
 from app.summary import build_daily_summary, build_status, expected_blocks_per_day, solo_odds
 
 CFG_YAML = """
 poll_interval_seconds: 60
 network: {enabled: false}
+# These cases cover the floor and the learned gap. Difficulty-based windows
+# are in AdaptiveStallTests, with the production fallback left on.
+thresholds: {shares_stall_fallback_difficulty: 0}
 miners:
   - {name: B1, type: axeos, host: 192.168.1.53}
   - {name: AQ, type: avalon, host: 192.168.1.54, temp_max_c: 85}
@@ -273,7 +276,7 @@ class EngineTests(unittest.TestCase):
         self.step(self.rd(acc=10))
         self.assertEqual(self.kinds().count("shares_stalled"), 1)
         # The share lands 45 min after the counter froze. That gap is learned,
-        # 8x it is 6 h, and the cap holds the window there.
+        # and 8x it is 6 h, which is under the 12 h cap.
         self.step(self.rd(acc=11), dt=25 * 60)
         self.assertEqual(self.kinds()[-1], "shares_ok")
         gap = self.store.get("state:B1")["share_gap_s"]
@@ -405,7 +408,8 @@ class ShareStallFleetTests(unittest.TestCase):
         self.msgs = []
 
     def build(self, n):
-        lines = ["poll_interval_seconds: 60", "network: {enabled: false}", "miners:"]
+        lines = ["poll_interval_seconds: 60", "network: {enabled: false}",
+                 "thresholds: {shares_stall_fallback_difficulty: 0}", "miners:"]
         for i in range(n):
             lines.append(f"  - {{name: M{i}, type: axeos, host: 192.168.1.{10 + i}}}")
         path = os.path.join(self.tmp, "c.yaml")
@@ -464,6 +468,172 @@ class ShareStallFleetTests(unittest.TestCase):
             self.poll(mon, accepted)
         self.assertEqual(self.kinds().count("shares_stalled"), 2)
         self.assertNotIn("shares_stalled_fleet", self.kinds())
+
+
+class AdaptiveStallTests(unittest.TestCase):
+    """Solo-pool difficulty, not a fixed 20 minutes, decides the stall window."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.t = 1_700_000_000.0
+        self.msgs = []
+
+    def monitor(self, extra="", db="db.sqlite3"):
+        path = os.path.join(self.tmp, "c.yaml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "poll_interval_seconds: 60\n"
+                "network: {enabled: false}\n"
+                "miners:\n"
+                "  - {name: Bitaxe-82, type: axeos, host: miner.local}\n"
+                + extra
+            )
+        cfg = load_config(path)
+        store = Store(os.path.join(self.tmp, db))
+        mon = Monitor(cfg, store, lambda t, k, m: self.msgs.append((k, m, t)))
+        return mon, store, cfg
+
+    def kinds(self):
+        return [k for k, _, _ in self.msgs]
+
+    def reading(self, acc=9, hr=640.0, diff=1_000_000):
+        r = Reading("Bitaxe-82", "axeos", "miner.local", ok=True)
+        r.hashrate_ghs = r.hashrate_now_ghs = hr
+        r.temp_c, r.vr_temp_c, r.accepted, r.power_w = 60, 50, acc, 15.0
+        r.pool_diff = diff
+        return r
+
+    def step(self, mon, reading, dt=60, extra=None):
+        self.t += dt
+        batch = [reading] if extra is None else [reading, extra]
+        mon.process(batch, self.t)
+
+    def test_expected_interval_matches_the_share_formula(self):
+        # 640 GH/s at difficulty 1,000,000 is a bit under 2 hours per share.
+        interval = expected_share_interval_s(1_000_000, 640)
+        self.assertAlmostEqual(interval, 1_000_000 * 2 ** 32 / (640 * 1e9))
+        self.assertAlmostEqual(interval / 60, 111.85, delta=0.1)
+        self.assertIsNone(expected_share_interval_s(0, 640))
+        self.assertIsNone(expected_share_interval_s(1_000_000, 0))
+
+    def test_bitaxe_solo_diff_waits_for_the_adaptive_window(self):
+        mon, _, cfg = self.monitor()
+        self.assertEqual(cfg["thresholds"]["shares_stall_factor"], 6)
+        self.assertEqual(cfg["thresholds"]["shares_stall_cap_hours"], 12)
+        self.assertEqual(cfg["thresholds"]["shares_stall_fallback_difficulty"], 1_000_000)
+        r = self.reading()
+        window = 6 * expected_share_interval_s(1_000_000, 640)
+        self.assertLess(window, 12 * 3600)  # this miner is under the cap
+        self.step(mon, r)
+        self.step(mon, r, dt=20 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        self.step(mon, r, dt=40 * 60)  # 60 minutes frozen
+        self.assertNotIn("shares_stalled", self.kinds())
+        # A new share restarts the clock. Another hour is still not a stall.
+        r = self.reading(acc=11)
+        self.step(mon, r, dt=60)
+        self.step(mon, r, dt=60 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        frozen = 60 * 60
+        self.step(mon, r, dt=window - frozen - 1)
+        self.assertNotIn("shares_stalled", self.kinds())
+        self.step(mon, r, dt=2)
+        self.assertEqual(self.kinds(), ["shares_stalled"])
+        self.assertIn("HASHING BUT NOT SUBMITTING: Bitaxe-82", self.msgs[-1][2])
+        self.assertIn("stuck at 11", self.msgs[-1][2])
+
+    def test_counter_reset_does_not_alert(self):
+        mon, store, _ = self.monitor()
+        r = self.reading(acc=9)
+        self.step(mon, r)
+        self.step(mon, r, dt=10 * 3600)  # still inside the ~11.2 h window
+        self.assertNotIn("shares_stalled", self.kinds())
+        r = self.reading(acc=2)  # reboot / reconnect drops the counter
+        self.step(mon, r, dt=60)
+        # 10 more hours. Without a reset this would be ~20 h and past the cap.
+        self.step(mon, r, dt=10 * 3600)
+        self.assertNotIn("shares_stalled", self.kinds())
+        self.assertFalse(store.get("state:Bitaxe-82").get("stall_alerted"))
+
+    def test_unknown_difficulty_uses_fallback(self):
+        mon, _, cfg = self.monitor(
+            "thresholds: {shares_stall_fallback_difficulty: 2000000}\n")
+        self.assertEqual(cfg["thresholds"]["shares_stall_fallback_difficulty"], 2_000_000)
+        r = self.reading(diff=None)
+        self.assertIsNone(r.pool_diff)
+        window = 6 * expected_share_interval_s(2_000_000, 640)
+        reported = 6 * expected_share_interval_s(1_000_000, 640)
+        self.step(mon, r)
+        self.step(mon, r, dt=20 * 60)
+        self.step(mon, r, dt=40 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        # The 1,000,000 window would already have fired. The fallback has not.
+        self.step(mon, r, dt=reported - 60 * 60 + 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        frozen = reported + 60
+        self.step(mon, r, dt=window - frozen)
+        self.assertEqual(self.kinds(), ["shares_stalled"])
+
+    def test_high_hashrate_stall_still_alerts_at_the_floor(self):
+        # 200 TH/s at difficulty 1,000,000 expects a share every ~21 s.
+        # 6 intervals is about 2 minutes, so the 20 minute floor is the window.
+        mon, _, _ = self.monitor()
+        interval = expected_share_interval_s(1_000_000, 200_000)
+        self.assertLess(6 * interval, 20 * 60)
+        r = self.reading(hr=200_000, acc=40)
+        self.step(mon, r)
+        self.step(mon, r, dt=19 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        self.step(mon, r, dt=60)
+        self.assertEqual(self.kinds(), ["shares_stalled"])
+        # The same hashrate with no reported difficulty still uses the floor,
+        # because the 1,000,000 fallback interval is only a few minutes.
+        self.msgs.clear()
+        mon, _, _ = self.monitor(db="db-fallback.sqlite3")
+        r = self.reading(hr=200_000, acc=40, diff=None)
+        self.step(mon, r)
+        self.step(mon, r, dt=19 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        self.step(mon, r, dt=60)
+        self.assertEqual(self.kinds(), ["shares_stalled"])
+
+    def test_no_stall_while_farm_proxy_is_down(self):
+        mon, store, _ = self.monitor("farm_proxy: {enabled: true}\n")
+        store.set("fp_state", {"unreach_alerted": True})
+        r = self.reading(hr=200_000, acc=4, diff=1)
+        self.step(mon, r)
+        self.step(mon, r, dt=30 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        store.set("fp_state", {"up_alerted": True})
+        self.step(mon, r, dt=30 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        store.set("fp_state", {})
+        self.step(mon, r, dt=19 * 60)
+        self.assertNotIn("shares_stalled", self.kinds())
+        self.step(mon, r, dt=60)
+        self.assertEqual(self.kinds(), ["shares_stalled"])
+
+    def test_no_stall_while_pool_port_is_down(self):
+        mon, _, _ = self.monitor()
+        miner = self.reading(hr=200_000, acc=4, diff=1)
+        pool = Reading("Local pool", "stratum", "pool.local", ok=False)
+        pool.error = "closed"
+        for _ in range(3):
+            self.step(mon, miner, extra=pool)
+        self.assertIn("offline", self.kinds())
+        for _ in range(25):
+            self.step(mon, miner, extra=pool)
+        self.assertNotIn("shares_stalled", self.kinds())
+        pool.ok = True
+        self.step(mon, miner, extra=pool)
+        self.assertIn("recovered", self.kinds())
+        # The outage does not count. 18 more minutes plus the recovery minute
+        # is still under the 20 minute floor.
+        for _ in range(18):
+            self.step(mon, miner, extra=pool)
+        self.assertNotIn("shares_stalled", self.kinds())
+        self.step(mon, miner, extra=pool)
+        self.assertIn("shares_stalled", self.kinds())
 
 
 if __name__ == "__main__":

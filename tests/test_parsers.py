@@ -3,7 +3,8 @@ import os
 import unittest
 
 from app.collectors import (Reading, looks_like_mujina_miner, parse_avalon, parse_axeos, parse_braiins,
-                            parse_cgminer_json, parse_diff, parse_mm_string, parse_mujina)
+                            parse_cgminer_json, parse_cgminer_summary, parse_diff, parse_mm_string,
+                            parse_mujina)
 from app.format import fmt_asic_temp
 
 S = os.path.join(os.path.dirname(__file__), "samples")
@@ -179,6 +180,41 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(untouched.expected_ghs)
         self.assertAlmostEqual(untouched.hashrate_ghs, 1600)
 
+    def test_axeos_pool_difficulty_ignores_asic_and_suggested(self):
+        r = parse_axeos({
+            "hashRate": 640,
+            "sharesAccepted": 9,
+            "poolDifficulty": "1M",
+            "asicDifficulty": 512,
+            "stratumSuggestedDifficulty": 1000,
+        }, Reading("b", "axeos", "miner"))
+        self.assertEqual(r.pool_diff, 1_000_000)
+        self.assertEqual(r.accepted, 9)
+        missing = parse_axeos({
+            "hashRate": 640,
+            "sharesAccepted": 9,
+            "asicDifficulty": 512,
+            "stratumSuggestedDifficulty": 1000,
+        }, Reading("b", "axeos", "miner"))
+        self.assertIsNone(missing.pool_diff)
+        zero = parse_axeos({"poolDifficulty": 0, "hashRate": 640}, Reading("b", "axeos", "miner"))
+        self.assertIsNone(zero.pool_diff)
+
+    def test_cgminer_and_avalon_pool_difficulty_fields(self):
+        summary = parse_cgminer_summary(
+            {"SUMMARY": [{"MHS 1m": 1000, "Accepted": 3, "Pool Difficulty": 2048,
+                          "Difficulty Accepted": 99999}]},
+            Reading("b", "braiins", "miner"))
+        self.assertEqual(summary.pool_diff, 2048)
+        self.assertEqual(summary.accepted, 3)
+        no_field = parse_cgminer_summary(
+            {"SUMMARY": [{"MHS 1m": 1000, "Accepted": 3, "Difficulty Accepted": 99999}]},
+            Reading("b", "braiins", "miner"))
+        self.assertIsNone(no_field.pool_diff)
+        estats = {"STATS": [{"MM ID0": "GHSspd[4000] Diff[1.5M] TMax[70]"}]}
+        avalon = parse_avalon(None, estats, Reading("a", "avalon", "miner"))
+        self.assertEqual(avalon.pool_diff, 1_500_000)
+
     def test_fmt_asic_temp(self):
         self.assertEqual(fmt_asic_temp(61.25, [61.25]), "61°C")
         self.assertEqual(fmt_asic_temp(61.25, []), "61°C")
@@ -261,6 +297,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(r.extra["firmware"], "mujina")
         self.assertEqual(r.extra["shares_submitted"], 20)
         self.assertIsNone(r.accepted)         # accepted/rejected live on /nano3s-detail
+        self.assertEqual(r.pool_diff, 1024)   # sources[].difficulty
         self.assertIsNone(r.expected_ghs)
 
     def test_mujina_with_nano3s_detail(self):
@@ -274,6 +311,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(r.accepted, 20)
         self.assertEqual(r.rejected, 0)
         self.assertEqual(r.best_diff, 65536)
+        self.assertEqual(r.pool_diff, 1024)              # detail difficulty, not best share
         self.assertIsNone(r.power_w)                     # ina_power_w is 0
         self.assertAlmostEqual(r.extra["fail_rate_pct"], 1.44)
         self.assertIsNone(r.note)

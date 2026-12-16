@@ -57,6 +57,7 @@ class Reading:
     accepted: int | None = None
     rejected: int | None = None
     best_diff: float | None = None
+    pool_diff: float | None = None     # current stratum share difficulty, when the API has it
     uptime_s: float | None = None
     model: str | None = None
     note: str | None = None
@@ -96,6 +97,14 @@ def parse_diff(v) -> float | None:
     if not m:
         return None
     return float(m.group(1)) * _SUFFIX[m.group(2).upper()]
+
+
+def positive_diff(v) -> float | None:
+    """parse_diff, but 0 / negative / missing means 'the miner did not say'."""
+    d = parse_diff(v)
+    if d is None or d <= 0:
+        return None
+    return d
 
 
 def first(d: dict, *keys):
@@ -355,6 +364,10 @@ def parse_axeos(d: dict, r: Reading) -> Reading:
     r.accepted = int(acc) if acc is not None else None
     r.rejected = int(rej) if rej is not None else None
     r.best_diff = parse_diff(first(d, "bestDiff", "bestDifficulty"))
+    # ESP-Miner / AxeOS `poolDifficulty` is the current stratum share difficulty.
+    # `asicDifficulty` is the chip target. `stratumSuggestedDifficulty` is only
+    # what the miner asked for, which is often far below a solo pool's assignment.
+    r.pool_diff = positive_diff(first(d, "poolDifficulty", "poolDiff", "stratumDifficulty", "stratumDiff"))
     r.uptime_s = num(first(d, "uptimeSeconds", "uptime"))
     model = first(d, "deviceModel", "ASICModel", "boardVersion")
     r.model = str(model) if model is not None else None
@@ -399,6 +412,9 @@ def parse_cgminer_summary(resp: dict, r: Reading) -> Reading:
     r.accepted = int(acc) if acc is not None else None
     r.rejected = int(rej) if rej is not None else None
     r.best_diff = parse_diff(s.get("Best Share"))
+    # "Difficulty Accepted" is a cumulative sum, not the current share target.
+    r.pool_diff = positive_diff(first(
+        s, "Pool Difficulty", "Work Difficulty", "Stratum Difficulty", "Current Difficulty"))
     r.uptime_s = num(s.get("Elapsed"))
     return r
 
@@ -477,6 +493,10 @@ def parse_avalon(summary: dict | None, estats: dict | None, r: Reading,
                 r.note = "idle (soft-off / schedule?)"
         if mm.get("Ver"):
             r.model = mm["Ver"].split("-")[0]
+        # Some Avalon firmware puts the current share difficulty in the MM string.
+        mm_diff = positive_diff(first(mm, "Diff", "PoolDiff", "NetDiff", "WorkDiff"))
+        if mm_diff:
+            r.pool_diff = mm_diff
     r.ok = bool(summary or mm)
     return r
 
@@ -598,6 +618,7 @@ def parse_mujina(miner: dict, detail: dict | None, r: Reading) -> Reading:
         r.rejected = int(rej) if rej is not None else None
         bd = parse_diff(detail.get("best_share_diff"))
         r.best_diff = bd if bd and bd > 0 else None
+        r.pool_diff = positive_diff(detail.get("difficulty"))
         if detail.get("paused") is True:
             r.note = "paused"
         dh = num(detail.get("spd_dh"))
@@ -612,6 +633,13 @@ def parse_mujina(miner: dict, detail: dict | None, r: Reading) -> Reading:
     submitted = num(miner.get("shares_submitted"))
     if submitted is not None:
         r.extra["shares_submitted"] = int(submitted)
+    if not r.pool_diff:
+        for src in miner.get("sources") or []:
+            if not isinstance(src, dict):
+                continue
+            r.pool_diff = positive_diff(src.get("difficulty"))
+            if r.pool_diff:
+                break
     r.model = str(model) if model else "Mujina"
     r.extra["firmware"] = "mujina"
     r.ok = True

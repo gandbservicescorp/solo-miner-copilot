@@ -238,6 +238,7 @@ class EnginePhoneTests(unittest.TestCase):
                 "  hashrate_baseline_min_minutes: 1\n"
                 "  hashrate_drop_minutes: 1\n"
                 "  shares_stall_minutes: 1\n"
+                "  shares_stall_fallback_difficulty: 0\n"
                 "miners:\n"
                 "  - {name: Bitaxe-1, type: axeos, host: 203.0.113.9}\n"
             )

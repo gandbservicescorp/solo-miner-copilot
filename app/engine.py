@@ -19,17 +19,54 @@ from .ntfy import (msg_best_share, msg_cooled, msg_hashrate_drop, msg_hashrate_o
 
 log = logging.getLogger("engine")
 
-# Share-stall window. The configured minutes stay the floor, so a fast miner
-# still alerts at 20 minutes. The gap is an EWMA of seconds between accepted-
-# counter increases; the window opens to 8x that gap and never past 6 hours.
+# Share-stall window. The floor (default 20 min) still catches a fast miner.
+# Solo pools assign a high share difficulty, so the wait is also N times the
+# expected interval: difficulty * 2^32 / hashrate. A learned gap can only make
+# that wait longer. The cap keeps a real stall from waiting for days.
 # New keys are written into the existing per-miner state blob — no migration.
 _SHARE_GAP_ALPHA = 0.3
 _SHARE_GAP_FACTOR = 8.0
-_STALL_CAP_S = 6 * 3600.0
 _FLEET_WINDOW_S = 15 * 60.0
 _FLEET_MIN_COUNT = 3
 _FLEET_MIN_FRACTION = 0.25
 _FLEET_STATE_KEY = "stall_fleet"
+
+
+def expected_share_interval_s(pool_difficulty: float | None, hashrate_ghs: float | None) -> float | None:
+    """Mean seconds between shares: pool_difficulty * 2^32 / hashrate (H/s)."""
+    if pool_difficulty is None or hashrate_ghs is None:
+        return None
+    try:
+        diff = float(pool_difficulty)
+        hr = float(hashrate_ghs)
+    except (TypeError, ValueError):
+        return None
+    if diff <= 0 or hr <= 0:
+        return None
+    return diff * (2 ** 32) / (hr * 1e9)
+
+
+def _reading_pool_diff(reading) -> float | None:
+    if reading is None:
+        return None
+    try:
+        diff = float(getattr(reading, "pool_diff", None))
+    except (TypeError, ValueError):
+        return None
+    return diff if diff > 0 else None
+
+
+def _positive_hashrate_ghs(reading) -> float | None:
+    """Smoothed GH/s when the miner is hashing, else the short window."""
+    if reading is None:
+        return None
+    smoothed = getattr(reading, "hashrate_ghs", None)
+    if smoothed is not None and smoothed > 0:
+        return float(smoothed)
+    short = getattr(reading, "hashrate_now_ghs", None)
+    if short is not None and short > 0:
+        return float(short)
+    return None
 
 
 class Monitor:
@@ -41,6 +78,7 @@ class Monitor:
         self.phone = phone
         self.miners = {m["name"]: m for m in cfg["miners"]}
         self.states: dict[str, dict] = {}
+        self._pool_down = False
 
     # ------------------------------------------------------------ state
     def state(self, name: str) -> dict:
@@ -66,6 +104,7 @@ class Monitor:
     # ------------------------------------------------------------ main
     def process(self, readings, now: float | None = None) -> None:
         now = time.time() if now is None else now
+        self._pool_down = self._pool_or_proxy_down(readings)
         for r in readings:
             self._guard_hashrate(r, now)
             self.store.add_sample(now, r)
@@ -221,7 +260,17 @@ class Monitor:
         if last is None or r.accepted != last:
             self._accepted_changed(r, st, now, last)
             return
-        window = self._stall_window_s(m, st)
+        if self._pool_down:
+            # The pool or farm proxy alert already covers this. Hold the timer
+            # so the outage is not counted as a miner stall, and don't learn a
+            # share gap from it.
+            if not st.get("stall_alerted"):
+                st.pop("stall_at", None)
+                st.pop("stall_msg", None)
+            st["accepted_changed_at"] = now
+            st["share_gap_skip"] = True
+            return
+        window = self._stall_window_s(m, st, r)
         frozen = now - float(st.get("accepted_changed_at", now))
         hashing = (r.hashrate_ghs or 0) > 0 or (r.hashrate_now_ghs or 0) > 0
         if hashing and frozen >= window:
@@ -265,17 +314,66 @@ class Monitor:
         st.pop("stall_at", None)
         st.pop("stall_msg", None)
 
-    def _stall_window_s(self, miner: dict, st: dict) -> float:
-        """Per-miner override, otherwise max(configured, 8x learned gap), max 6h."""
+    def _pool_or_proxy_down(self, readings) -> bool:
+        """True once the pool port or farm proxy is already in its own down alert.
+
+        A single missed poll is not enough: the stratum offline alert waits for
+        `offline_after_failed_polls`, and the proxy alert waits out its own timer.
+        """
+        fp_cfg = self.cfg.get("farm_proxy") or {}
+        if fp_cfg.get("enabled"):
+            fp = self.store.get("fp_state") or {}
+            if fp.get("unreach_alerted") or fp.get("up_alerted"):
+                return True
+        need = int(self.cfg["thresholds"]["offline_after_failed_polls"])
+        for r in readings:
+            if getattr(r, "kind", "") != "stratum" or r.ok:
+                continue
+            st = self.state(r.name)
+            fails = int(st.get("fail_count", 0))
+            if st.get("offline_alerted") or fails + 1 >= need:
+                return True
+        return False
+
+    def _stall_window_s(self, miner: dict, st: dict, reading=None) -> float:
+        """Per-miner override, otherwise max(floor, N x expected interval), capped.
+
+        Expected interval uses the miner's reported pool difficulty. When that
+        field is missing, a fallback difficulty (0 disables it) is used instead.
+        A learned share gap can only lengthen the wait.
+        """
         override = miner.get("shares_stall_minutes") if isinstance(miner, dict) else None
         if override is not None and override != "":
             return max(0.0, float(override)) * 60.0
-        base = float(self.cfg["thresholds"]["shares_stall_minutes"]) * 60.0
+        th = self.cfg["thresholds"]
+        floor = float(th.get("shares_stall_minutes", 20)) * 60.0
+        try:
+            factor = float(th.get("shares_stall_factor", 6))
+        except (TypeError, ValueError):
+            factor = 6.0
+        if factor < 1:
+            factor = 1.0
+        try:
+            cap_h = float(th.get("shares_stall_cap_hours", 12))
+        except (TypeError, ValueError):
+            cap_h = 12.0
+        cap = (cap_h if cap_h > 0 else 12.0) * 3600.0
+        window = floor
+        diff = _reading_pool_diff(reading)
+        if not diff:
+            try:
+                fallback = float(th.get("shares_stall_fallback_difficulty", 1_000_000))
+            except (TypeError, ValueError):
+                fallback = 0.0
+            if fallback > 0:
+                diff = fallback
+        interval = expected_share_interval_s(diff, _positive_hashrate_ghs(reading))
+        if interval:
+            window = max(window, factor * interval)
         gap = st.get("share_gap_s")
-        if not gap or float(gap) <= 0:
-            return min(base, _STALL_CAP_S)
-        learned = _SHARE_GAP_FACTOR * float(gap)
-        return min(max(base, learned), _STALL_CAP_S)
+        if gap and float(gap) > 0:
+            window = max(window, _SHARE_GAP_FACTOR * float(gap))
+        return min(window, cap)
 
     def _tracked_share_states(self) -> dict:
         """Miners we have an accepted counter for. That is the fleet denominator."""

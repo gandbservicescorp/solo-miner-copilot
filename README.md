@@ -25,7 +25,7 @@ Your miners, IP addresses and stats stay on your own hardware. You create your o
   - Alerts have a 30-minute cooldown. Recovery is reported once the temperature is 5 °C below the limit.
   - Dual-ASIC Bitaxes use the hotter chip (`temp` and `temp2` from AxeOS). `/status` shows both, for example `ASIC 50/60°C`. The daily summary max is that hotter chip. A missing, zero, or null second temperature is ignored, so single-chip miners are unchanged.
 - **Hashrate drop:** alerts when a miner stays below 75% of its own 6-hour median hashrate for 10 minutes.
-- **Stalled shares:** alerts when accepted shares stop increasing. A fast miner still alerts after 20 minutes. A slow miner waits longer, up to 6 hours, based on how often that miner usually finds a share. Set `shares_stall_minutes` on a miner to choose its window. If at least 3 miners, and at least a quarter of the miners being tracked, stall within 15 minutes of each other, you get one fleet alert instead of one message per miner. The message uses the 1-minute hashrate, or the 10-minute rate when the 1-minute rate is missing, and how many shares were rejected.
+- **Stalled shares:** alerts when accepted shares stop increasing while the miner is still hashing. The wait is at least 20 minutes, and at least 6 times the expected time between shares (`pool difficulty × 2^32 / hashrate`). AxeOS reports that difficulty as `poolDifficulty`. Mujina reports it as `difficulty`. When a miner does not report it, the bot assumes difficulty 1,000,000, a typical solo-pool share. The wait never exceeds 12 hours, so a high-hashrate miner that is truly stuck is still reported. The timer starts over when the accepted count goes up, and a drop after a reboot or reconnect starts it over without an alert. The alert stays quiet while the local pool port or the farm proxy is already known to be down. Set `shares_stall_minutes` on a miner to choose a fixed window for that miner. If at least 3 miners, and at least a quarter of the miners being tracked, stall within 15 minutes of each other, you get one fleet alert instead of one message per miner. The message uses the 1-minute hashrate, or the 10-minute rate when the 1-minute rate is missing, and how many shares were rejected.
 - **New best share:** tells you when a miner reports a higher share difficulty than before. That is a share record, not a confirmed block.
 - **Daily summary** at `daily_summary_time` (default 08:00 in your configured timezone). It includes:
   - total fleet hashrate
@@ -252,11 +252,14 @@ miners:
 | `thresholds.hashrate_drop_pct` | `75` | Percent of the miner's own median |
 | `thresholds.hashrate_drop_minutes` | `10` | |
 | `thresholds.hashrate_baseline_hours` | `6` | |
-| `thresholds.shares_stall_minutes` | `20` | Minimum stall window. Slow miners wait longer, up to 6 hours. |
+| `thresholds.shares_stall_minutes` | `20` | Minimum stall window. The adaptive window can be longer. |
+| `thresholds.shares_stall_factor` | `6` | Alert after this many expected share intervals. |
+| `thresholds.shares_stall_cap_hours` | `12` | Longest stall window. A real stall is still caught by then. |
+| `thresholds.shares_stall_fallback_difficulty` | `1000000` | Used when the miner does not report pool difficulty. `0` disables it. |
 | `network.enabled` / `mempool_base_url` / `refresh_minutes` | — | Network difficulty source. Can point at your own node's mempool app, e.g. `http://192.168.1.10:3006` |
 | `pool.enabled` / `host` / `port` | — | Optional local stratum port check |
 | `retention_days` | `8` | How much history is kept in SQLite |
-| `miners[].shares_stall_minutes` | — | Optional. Stall window for this miner only, in minutes. Overrides the learned window. |
+| `miners[].shares_stall_minutes` | — | Optional. Fixed stall window for this miner only, in minutes. |
 | `miners[]` | — | `name`, `type`, `host`, optional `port`, `temp_max_c`, `vr_temp_max_c`, `shares_stall_minutes`, `enabled: false`, `ps_power_index` (avalon), `fallback_http_port` (cgminer / avalon / mujina web UI, default 80) |
 | `pool_watch.*` | off | Off by default. Guests use `/watch <payout address>` or a bare address, then `/mystatus`. `/status` and `/summary` stay owner-only. See [Pool watch](#pool-watch-braiins-solo) |
 | `farm_proxy.*` | off | `enabled`, `urls`, `expected_connections`, `watch_workers`, … |
@@ -565,7 +568,7 @@ They can also use `/unwatch` and `/stop`.
 
 If you run Braiins Farm Proxy, enable `farm_proxy` in `config.yaml`. The bot reads the proxy's Prometheus metrics and alerts you when:
 
-- there are fewer miner connections than `expected_connections` (set it to `0` to skip this check)
+- there are fewer miner connections than `expected_connections` (set it to `0` to skip this check). A shortfall already explained by miners that are offline on the LAN is not treated as a proxy outage. A reading of 0 connections is ignored while the proxy is still accepting shares.
 - the metrics have been unreachable for more than 10 minutes
 - upstream hashrate has been below 50% of downstream for 10 minutes
 - invalid shares are above 5%
@@ -586,14 +589,25 @@ If you run Braiins Farm Proxy, enable `farm_proxy` in `config.yaml`. The bot rea
 git pull && sudo docker compose up -d --build
 ```
 
-**Already installed without git** (the Umbrel folder is not a checkout). For v1.3.6, refresh these app files from `main`, then rebuild. `config.yaml`, `.env` and `data/` stay put. There are no new Python packages. You do not have to edit `config.yaml`. A miner can set `shares_stall_minutes` when you want its own stall window.
+**Already installed without git** (the Umbrel folder is not a checkout). Refresh the app files listed below from `main` (or from the branch you are deploying), then rebuild. `config.yaml`, `.env` and `data/` stay put. There are no new Python packages. You do not have to edit `config.yaml`. The new stall keys have defaults. A miner can set `shares_stall_minutes` when you want a fixed window for that miner.
+
+Share-stall windows follow pool difficulty, and the farm-proxy connection check ignores a shortfall that offline LAN miners already explain. Swap these files. The `curl` lines below read `main`, so use them after this change is merged. Before that, copy the same paths from the branch you are deploying:
+
+- `app/collectors.py` (reads AxeOS `poolDifficulty`)
+- `app/config.py` (default stall settings)
+- `app/engine.py` (adaptive stall window)
+- `app/farmproxy.py` (false zero-connection alert)
 
 ```bash
 cd ~/umbrel/home/solo-miner-copilot
 ```
 
 ```bash
-curl -fsSL -o app/__init__.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/__init__.py
+curl -fsSL -o app/collectors.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/collectors.py
+```
+
+```bash
+curl -fsSL -o app/config.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/config.py
 ```
 
 ```bash
@@ -601,14 +615,14 @@ curl -fsSL -o app/engine.py https://raw.githubusercontent.com/gandbservicescorp/
 ```
 
 ```bash
-curl -fsSL -o app/ntfy.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/ntfy.py
+curl -fsSL -o app/farmproxy.py https://raw.githubusercontent.com/gandbservicescorp/solo-miner-copilot/main/app/farmproxy.py
 ```
 
 ```bash
 sudo docker compose up -d --build
 ```
 
-Share-stall alerts wait longer for a slow miner, and several miners stalling together raise one alert. Block alerts stay off until you set `BLOCK_WATCH`. See [Confirmed payout blocks](#confirmed-payout-blocks). Phone push and the status page are unchanged if you already set them.
+You do not have to add the new stall keys to `config.yaml`. Phone push and the status page are unchanged. Block alerts stay off until you set `BLOCK_WATCH`. See [Confirmed payout blocks](#confirmed-payout-blocks).
 
 **Stop:**
 
@@ -668,7 +682,7 @@ The project is written for Python 3.12 and uses only the standard library plus P
 
 **Beta (v1.3.6).** The author has tested it on a small home fleet of Bitaxe, NerdQAxe, Braiins BMM and Avalon devices. Other firmware versions may report fields differently, so some values may be missing or wrong on your hardware.
 
-**v1.3.6.** Share-stall alerts follow the miner. A fast miner still alerts after 20 minutes. A slow miner waits up to 6 hours, based on its own share gap, so a high-difficulty pool does not page you all day. Set `shares_stall_minutes` on a miner to pick the window yourself. When several miners stall within 15 minutes of each other, one alert names the likely shared cause (pool, Farm Proxy, node or network). The message shows the 1-minute hashrate and how many shares were rejected since the accepted counter froze.
+**v1.3.6.** Share-stall alerts follow the miner. A fast miner still alerts after 20 minutes. On a solo pool the wait is 6 expected share intervals (pool difficulty × 2^32 / hashrate), and never more than 12 hours. AxeOS `poolDifficulty` is used when the API sends it. Otherwise the bot assumes difficulty 1,000,000. A reboot that drops the accepted counter does not alert, and the stall alert stays quiet while the pool port or farm proxy is already known down. Set `shares_stall_minutes` on a miner to pick a fixed window. When several miners stall within 15 minutes of each other, one alert names the likely shared cause (pool, Farm Proxy, node or network). The message shows the 1-minute hashrate and how many shares were rejected since the accepted counter froze. The farm-proxy connection alert does not treat a known-offline LAN miner as a proxy outage, and it ignores a 0-connection sample while the proxy is still accepting shares.
 
 **v1.3.5.** Optional confirmed payout-block alerts from your own Bitcoin or Bitcoin Cash node. A match is a coinbase on the active chain paying your configured address. It does not name a miner. The first synced tip is a baseline. Reorgs get a follow-up. Off unless `BLOCK_WATCH=1`.
 

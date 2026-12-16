@@ -36,9 +36,14 @@ thresholds:
   hashrate_baseline_hours: 6
   hashrate_baseline_min_minutes: 60  # need ~1h of history before drop alerts start
   hashrate_alert_cooldown_minutes: 60
-  shares_stall_minutes: 20         # minimum with no accepted share before an alert.
-                                   # Slow miners wait longer (8x their usual gap, max 6 h).
-                                   # Optional per miner: shares_stall_minutes: 45
+  shares_stall_minutes: 20         # minimum with no new accepted share before an alert
+  shares_stall_factor: 6           # also wait this many expected share intervals
+                                   # expected seconds = pool difficulty * 2^32 / hashrate
+                                   # 6 intervals is about a 0.25% chance of a false alarm
+  shares_stall_cap_hours: 12       # never wait longer than this, so a real stall is still caught
+  shares_stall_fallback_difficulty: 1000000  # used when the miner does not report pool difficulty
+                                   # AxeOS: poolDifficulty. Mujina: difficulty. Optional per miner:
+                                   # shares_stall_minutes: 45  (that miner uses a fixed window)
 
 network:                            # network difficulty, for solo-block odds in the summary
   enabled: true
@@ -104,6 +109,7 @@ farm_proxy:
   urls: []                         # e.g. [http://127.0.0.1:9090] or [http://farm-proxy:8080/metrics]
   poll_seconds: 60
   expected_connections: 0          # how many miners connect to the proxy; 0 = don't check
+                                   # (known-offline LAN miners are not treated as a proxy outage)
   connection_confirm_polls: 2      # fewer than expected on 2 checks in a row -> alert
   watch_workers: []                # pool-only miners (no local API), e.g. [heater1]
   unreachable_alert_minutes: 10    # proxy metrics unreachable this long -> alert

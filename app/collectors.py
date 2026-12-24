@@ -27,6 +27,7 @@ import logging
 import math
 import re
 import socket
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -62,6 +63,8 @@ class Reading:
     model: str | None = None
     note: str | None = None
     extra: dict = field(default_factory=dict)
+    # True after a missed poll that is not yet a confirmed outage.
+    pending: bool = False
 
 
 # ----------------------------------------------------------------- helpers
@@ -769,15 +772,44 @@ COLLECTORS = {
 }
 
 
-def collect(m: dict, timeout: float) -> Reading:
+# Busy Bitaxe / NerdQAxe ESP32 boards can take several seconds to answer
+# /api/system/info. A short pause between attempts lets a loaded board finish
+# the previous request before we try again.
+RETRY_PAUSE_SECONDS = 0.4
+
+
+def _collect_once(m: dict, timeout: float) -> Reading:
     fn = COLLECTORS.get(m["type"])
     if fn is None:
         r = Reading(m["name"], m["type"], m["host"])
         r.error = f"unknown miner type '{m['type']}'"
         return r
     try:
-        r = fn(m, timeout)
+        return fn(m, timeout)
     except Exception as e:  # noqa: BLE001 - never let one miner kill the loop
         r = Reading(m["name"], m["type"], m["host"])
         r.error = f"{type(e).__name__}: {e}"
-    return r
+        return r
+
+
+def collect(m: dict, timeout: float, retries: int = 1) -> Reading:
+    """Poll one miner. Retry a failed attempt before reporting it unreachable.
+
+    A single slow or dropped HTTP reply from an ESP32 miner is common under
+    load. Callers should treat the miner as missed only after these attempts
+    fail. `retries` is the number of extra tries after the first attempt.
+    """
+    attempts = 1 + max(0, int(retries))
+    last = None
+    for attempt in range(attempts):
+        last = _collect_once(m, timeout)
+        if last.ok:
+            if attempt:
+                log.info("%s answered on retry %d", m.get("name"), attempt)
+            return last
+        if last.error and last.error.startswith("unknown miner type"):
+            return last
+        if attempt + 1 < attempts:
+            log.debug("%s poll failed (%s); retrying", m.get("name"), last.error)
+            time.sleep(RETRY_PAUSE_SECONDS)
+    return last

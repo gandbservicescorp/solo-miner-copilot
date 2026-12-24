@@ -4,7 +4,7 @@ A self-hosted Telegram alert bot for home and solo Bitcoin miners. It watches yo
 
 Solo Miner Copilot runs as a single Docker container on your own node (such as Umbrel) or on any Linux box with Docker. Every 60 seconds it polls your miners' local APIs and stores their history in SQLite. It sends alerts and on-demand summaries to **your own** Telegram bot.
 
-> **Status:** beta (v1.3.6). See [Project status](#project-status).
+> **Status:** beta (v1.3.7). See [Project status](#project-status).
 
 ---
 
@@ -16,7 +16,7 @@ Your miners, IP addresses and stats stay on your own hardware. You create your o
 
 ## Features
 
-- **Offline alerts:** a miner is marked OFFLINE after 3 missed polls, and you get a message when it recovers.
+- **Offline alerts:** each poll waits up to `request_timeout_seconds` and retries once if the miner does not answer. A miner is marked OFFLINE only after 3 missed polls in a row. `/status`, daily uptime, miner alerts, and the farm-proxy "known offline on the LAN" check all use that same confirmation, so one slow Bitaxe / NerdQAxe reply is not treated as an outage. You get a message when a confirmed-offline miner recovers.
 - **Overheat alerts:**
   - Bitaxe / NerdQAxe: ASIC 70 °C, VR 85 °C
   - Avalon: 95 °C
@@ -239,10 +239,11 @@ miners:
 | `poll_interval_seconds` | `60` | How often miners are polled |
 | `timezone` | `"UTC"` | IANA name, e.g. `Europe/Berlin` |
 | `daily_summary_time` | `"08:00"` | In the configured timezone |
-| `request_timeout_seconds` | `5` | Per-request timeout |
+| `request_timeout_seconds` | `12` | Per-request timeout. Busy Bitaxe / NerdQAxe boards can take several seconds to answer. |
+| `request_retries` | `1` | Extra attempts after a failed poll, before that poll counts as a miss |
 | `telegram.owner_chat_id` | — | `TELEGRAM_CHAT_ID` in `.env` wins over this |
 | `electricity.rate_usd_per_kwh` | `0.15` | Used for cost estimates (see also `rate_is_default`) |
-| `thresholds.offline_after_failed_polls` | `3` | |
+| `thresholds.offline_after_failed_polls` | `3` | Missed polls in a row before `/status`, uptime, alerts, and farm-proxy treat the miner as OFFLINE |
 | `thresholds.asic_temp_max_c` | `70` | Bitaxe / NerdQAxe |
 | `thresholds.vr_temp_max_c` | `85` | Bitaxe / NerdQAxe |
 | `thresholds.avalon_temp_max_c` | `95` | |
@@ -648,7 +649,7 @@ sudo docker logs --tail 50 solo-miner-copilot
 | Bot never answers | 1. Check the token. 2. Make sure only **one** copy of the bot is running: two instances polling with the same token conflict (HTTP 409). 3. Make sure `TELEGRAM_CHAT_ID` matches your chat. |
 | Another chat is told the bot is private, or their commands do nothing | Pool watch is off by default, so their commands are not run. Startup logs one warning about this. Set `pool_watch.enabled: true` in `config.yaml` and restart. `/status` and `/summary` stay owner-only. Guests then use `/watch <payout address>` or a bare address, then `/mystatus`. |
 | `No owner configured` | Follow [Get your chat ID](#4-get-your-chat-id). |
-| A miner is always OFFLINE | 1. Check that the IP is right and the miner is on the same LAN. 2. Give your miners DHCP reservations so their IPs don't change. 3. For AxeOS devices, test with `curl http://192.168.1.50/api/system/info`. |
+| A miner is always OFFLINE | 1. Check that the IP is right and the miner is on the same LAN. 2. Give your miners DHCP reservations so their IPs don't change. 3. For AxeOS devices, test with `curl http://192.168.1.50/api/system/info`. 4. If the miner is hashing but `/status` still says OFFLINE, set `request_timeout_seconds: 12` in `config.yaml` (the old example used 5) and restart. |
 | Braiins/Avalon shows "up, no stats" | The miner's web page answers, but its port 4028 API is closed or disabled. |
 | Daily summary arrives at the wrong time | Set `timezone` in `config.yaml`. |
 | Farm proxy shows "unavailable" | Run `bash tools/find_proxy.sh`. If needed, then run `bash tools/use_proxynet.sh`. |
@@ -680,7 +681,9 @@ The project is written for Python 3.12 and uses only the standard library plus P
 
 ## Project status
 
-**Beta (v1.3.6).** The author has tested it on a small home fleet of Bitaxe, NerdQAxe, Braiins BMM and Avalon devices. Other firmware versions may report fields differently, so some values may be missing or wrong on your hardware.
+**Beta (v1.3.7).** The author has tested it on a small home fleet of Bitaxe, NerdQAxe, Braiins BMM and Avalon devices. Other firmware versions may report fields differently, so some values may be missing or wrong on your hardware.
+
+**v1.3.7.** A busy Bitaxe or NerdQAxe can take several seconds to answer its HTTP API. Each poll now waits longer (12 seconds by default) and retries once. `/status`, daily uptime, miner alerts, and the farm-proxy "known offline on the LAN" check mark a miner OFFLINE only after 3 missed polls in a row. A miner that is really down is still reported after those confirmed misses.
 
 **v1.3.6.** Share-stall alerts follow the miner. A fast miner still alerts after 20 minutes. On a solo pool the wait is 6 expected share intervals (pool difficulty × 2^32 / hashrate), and never more than 12 hours. AxeOS `poolDifficulty` is used when the API sends it. Otherwise the bot assumes difficulty 1,000,000. A reboot that drops the accepted counter does not alert, and the stall alert stays quiet while the pool port or farm proxy is already known down. Set `shares_stall_minutes` on a miner to pick a fixed window. When several miners stall within 15 minutes of each other, one alert names the likely shared cause (pool, Farm Proxy, node or network). The message shows the 1-minute hashrate and how many shares were rejected since the accepted counter froze. The farm-proxy connection alert does not treat a known-offline LAN miner as a proxy outage, and it ignores a 0-connection sample while the proxy is still accepting shares.
 

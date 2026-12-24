@@ -102,11 +102,19 @@ class Monitor:
                 log.warning("phone push hook failed for kind=%s", kind)
 
     # ------------------------------------------------------------ main
-    def process(self, readings, now: float | None = None) -> None:
+    def process(self, readings, now: float | None = None, sample_readings=None) -> None:
         now = time.time() if now is None else now
         self._pool_down = self._pool_or_proxy_down(readings)
+        # Alerts use the raw poll. History can keep the last good reading for a
+        # miner that missed this poll but is not yet confirmed offline, so one
+        # slow ESP32 reply does not cut the daily uptime.
+        samples = readings if sample_readings is None else sample_readings
         for r in readings:
             self._guard_hashrate(r, now)
+        if samples is not readings:
+            for r in samples:
+                self._guard_hashrate(r, now)
+        for r in samples:
             self.store.add_sample(now, r)
         for r in readings:
             m = self.miners.get(r.name, {"name": r.name, "type": r.kind, "host": r.host})

@@ -10,7 +10,8 @@ DEFAULTS = {
     "poll_interval_seconds": 60,
     "timezone": "UTC",
     "daily_summary_time": "08:00",
-    "request_timeout_seconds": 5,
+    "request_timeout_seconds": 12,
+    "request_retries": 1,
     "telegram": {"owner_chat_id": None},
     "electricity": {"rate_usd_per_kwh": 0.15, "rate_is_default": True},
     "thresholds": {
@@ -125,6 +126,14 @@ def load_config(path: str | None = None) -> dict:
             continue
         miners.append(m)
     cfg["miners"] = miners
+    try:
+        cfg["request_timeout_seconds"] = max(1.0, float(cfg.get("request_timeout_seconds", 12)))
+    except (TypeError, ValueError):
+        cfg["request_timeout_seconds"] = 12.0
+    try:
+        cfg["request_retries"] = min(3, max(0, int(cfg.get("request_retries", 1))))
+    except (TypeError, ValueError):
+        cfg["request_retries"] = 1
     pw = cfg.get("pool_watch")
     cfg["pool_watch"] = _deep_merge(DEFAULTS["pool_watch"], pw if isinstance(pw, dict) else {})
     pw = cfg["pool_watch"]

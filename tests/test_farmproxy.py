@@ -261,6 +261,18 @@ class FarmTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(self.step(), [])
 
+    def test_pending_lan_miss_is_not_known_offline(self):
+        # One slow poll is not yet a confirmed LAN outage, so 13/14 still alerts.
+        pending = Reading("B1", "axeos", "192.168.1.53", ok=False)
+        pending.pending = True
+        self.lan = [pending]
+        self.fake.s["dn_conn"] = 13
+        self.assertEqual(self.step(), [])
+        out = self.step()
+        self.assertEqual(len(out), 1)
+        self.assertIn("only 13 of 14", out[0])
+        self.assertNotIn("Offline on the LAN", out[0])
+
     def test_unexplained_drop_still_names_offline_lan_miner(self):
         self.lan = [Reading("B1", "axeos", "192.168.1.53", ok=False)]
         self.fake.s["dn_conn"] = 2

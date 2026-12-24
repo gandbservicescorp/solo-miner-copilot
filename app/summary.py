@@ -114,7 +114,10 @@ def build_status(readings, cfg: dict, store, now: float | None = None, farm=None
              f"{fmt_power(total_pw)} ({pw_known} miners report power)", ""]
     for r in sorted(miners, key=lambda x: (not x.ok, x.name)):
         if not r.ok:
-            lines.append(f"🔴 {r.name}: OFFLINE")
+            if getattr(r, "pending", False):
+                lines.append(f"🟡 {r.name}: waiting (missed poll)")
+            else:
+                lines.append(f"🔴 {r.name}: OFFLINE")
             continue
         if not r.stats_available:
             lines.append(f"🟡 {r.name}: up, no stats ({r.note})")
@@ -138,7 +141,10 @@ def build_status(readings, cfg: dict, store, now: float | None = None, farm=None
         extra = ""
         if p.extra.get("workers") is not None:
             extra = f" | workers {p.extra['workers']}"
-        lines.append(f"{'🟢' if p.ok else '🔴'} {p.name} ({p.host}): {'up' if p.ok else 'DOWN'}{extra}")
+        if not p.ok and getattr(p, "pending", False):
+            lines.append(f"🟡 {p.name} ({p.host}): waiting{extra}")
+        else:
+            lines.append(f"{'🟢' if p.ok else '🔴'} {p.name} ({p.host}): {'up' if p.ok else 'DOWN'}{extra}")
     if farm is not None:
         lines += farm.status_lines()
     diff, src = get_network_difficulty(cfg, store, readings, now)

@@ -1,6 +1,7 @@
 # Accelerated config for dry-run testing against tests/mock_miners.py
 poll_interval_seconds: 2
 request_timeout_seconds: 2
+request_retries: 1
 daily_summary_time: "00:00"
 thresholds:
   offline_after_failed_polls: 3

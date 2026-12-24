@@ -461,7 +461,7 @@ class FarmProxy:
                             n, fmt_hr(s.dn_hr))
             else:
                 lan = [r for r in self.lan_snapshot() if getattr(r, "kind", "") != "stratum"]
-                off = sum(1 for r in lan if not r.ok)
+                off = sum(1 for r in lan if _lan_confirmed_offline(r))
                 # Known-offline LAN miners already explain a small shortfall (e.g. a miner
                 # that is unplugged should not leave the checker permanently "alerted low").
                 accounted = n + off
@@ -563,7 +563,7 @@ class FarmProxy:
 
     def _conn_text(self, n: int, exp: int) -> str:
         lan = [r for r in self.lan_snapshot() if getattr(r, "kind", "") != "stratum"]
-        off = [r.name for r in lan if not r.ok]
+        off = [r.name for r in lan if _lan_confirmed_offline(r)]
         lines = [f"🔌 FARM PROXY: only {n} of {exp} miners connected ({exp - n} missing)."]
         if lan:
             if not off:
@@ -665,6 +665,15 @@ class FarmProxy:
             except Exception:  # noqa: BLE001
                 log.exception("farm proxy cycle failed")
             stop.wait(max(1.0, interval - (time.time() - started)))
+
+
+def _lan_confirmed_offline(r) -> bool:
+    """True only after the LAN poll has confirmed the miner is unreachable.
+
+    A single missed poll is marked pending so a slow ESP32 reply is not
+    treated as "known offline on the LAN".
+    """
+    return (not getattr(r, "ok", False)) and not getattr(r, "pending", False)
 
 
 def _n(v) -> str:

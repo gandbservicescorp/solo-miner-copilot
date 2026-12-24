@@ -7,7 +7,8 @@
 poll_interval_seconds: 60          # how often every miner is checked
 timezone: "UTC"                    # IANA name, e.g. America/New_York, Europe/Berlin
 daily_summary_time: "08:00"        # 24h clock, in the timezone above
-request_timeout_seconds: 5
+request_timeout_seconds: 12        # busy Bitaxe / NerdQAxe boards can take several seconds
+request_retries: 1                 # extra attempt after a failed poll, before counting a miss
 
 telegram:
   owner_chat_id: ""                # your chat ID (or set TELEGRAM_CHAT_ID in .env - .env wins)
@@ -24,7 +25,7 @@ electricity:
   rate_is_default: true            # change to false once you set your real rate
 
 thresholds:
-  offline_after_failed_polls: 3    # 3 missed polls (~3 min) -> OFFLINE alert
+  offline_after_failed_polls: 3    # 3 missed polls (~3 min) -> OFFLINE in /status, uptime, and alerts
   asic_temp_max_c: 70              # Bitaxe / NerdQAxe; dual-ASIC uses the hotter chip
   vr_temp_max_c: 85                # Bitaxe / NerdQAxe voltage-regulator temp limit
   avalon_temp_max_c: 95            # Avalon chip TMax (Nano 3S normally runs ~85-90C)

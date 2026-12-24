@@ -7,6 +7,7 @@ NTFY_TOPIC is set. Telegram alerts do not depend on either one.
 from __future__ import annotations
 
 import argparse
+import copy
 import logging
 import os
 import signal
@@ -46,6 +47,7 @@ class App:
                                phone=self.ntfy.send_alert)
         self.latest: list = []
         self.latest_lock = threading.Lock()
+        self._last_good: dict = {}
         self.pool = ThreadPoolExecutor(max_workers=max(4, min(32, len(cfg["miners"]))))
         self.farm = None
         if cfg["farm_proxy"].get("enabled"):
@@ -74,9 +76,40 @@ class App:
         with self.latest_lock:
             return list(self.latest)
 
+    def _display_readings(self, readings):
+        """Keep /status and farm-proxy from calling a miner OFFLINE on one miss.
+
+        Alerts already wait for offline_after_failed_polls. The snapshot used
+        by /status, the status page, and the farm-proxy "known offline on the
+        LAN" check now waits for the same confirmation. Until then, reuse the
+        last good reading when we have one.
+        """
+        need = int(self.cfg["thresholds"]["offline_after_failed_polls"])
+        shown = []
+        for r in readings:
+            if r.ok:
+                self._last_good[r.name] = copy.deepcopy(r)
+                shown.append(r)
+                continue
+            fails = int(self.monitor.state(r.name).get("fail_count", 0)) + 1
+            if fails < need:
+                prev = self._last_good.get(r.name)
+                if prev is not None:
+                    log.info("%s missed poll %d/%d (%s); keeping last good reading",
+                             r.name, fails, need, r.error)
+                    shown.append(copy.deepcopy(prev))
+                    continue
+                pending = copy.deepcopy(r)
+                pending.pending = True
+                shown.append(pending)
+                continue
+            shown.append(r)
+        return shown
+
     def poll_once(self, now: float | None = None):
         timeout = float(self.cfg["request_timeout_seconds"])
-        readings = list(self.pool.map(lambda m: collect(m, timeout), self.cfg["miners"]))
+        retries = int(self.cfg.get("request_retries", 1))
+        readings = list(self.pool.map(lambda m: collect(m, timeout, retries), self.cfg["miners"]))
         for r in readings:
             if r.ok:
                 log.debug("%s ok hr=%s temp=%s", r.name, r.hashrate_ghs, r.temp_c)
@@ -85,9 +118,10 @@ class App:
         ok = sum(1 for r in readings if r.ok)
         log.info("poll: %d/%d responding, fleet %.1f GH/s", ok, len(readings),
                  sum(r.hashrate_ghs or 0 for r in readings if r.ok and r.kind != "stratum"))
+        shown = self._display_readings(readings)
         with self.latest_lock:
-            self.latest = readings
-        self.monitor.process(readings, now)
+            self.latest = shown
+        self.monitor.process(readings, now, sample_readings=shown)
         return readings
 
     def maybe_daily_summary(self, now: float | None = None) -> bool:
@@ -180,6 +214,9 @@ def main(argv=None):
             "pool_watch is disabled: other users' commands will be ignored. "
             "Set pool_watch.enabled: true in config.yaml and restart.")
     log.info("Farm proxy check: %s", "ON" if cfg["farm_proxy"].get("enabled") else "off")
+    if float(cfg["request_timeout_seconds"]) < 10:
+        log.warning("request_timeout_seconds is %s; busy Bitaxe / NerdQAxe boards often need 12",
+                    cfg["request_timeout_seconds"])
     app = App(cfg, args.data_dir, dry)
 
     def _sig(*_):
